@@ -118,6 +118,7 @@ final class FavoritesStore {
         overrides[item.id] = newValue
         PlayerManager.shared.syncRemoteCommandState()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if newValue { ListenLater.shared.remove(item.id) }  // a favourite doesn't belong in "Listen Later"
         Task {
             do {
                 try await JellyfinClient.shared.setFavorite(item.id, newValue)
@@ -145,6 +146,7 @@ final class FavoritesStore {
             do {
                 let saved = try await SonalexAPI.shared.save(key, favorite: true)
                 overrides[saved.id] = true
+                ListenLater.shared.remove(saved.id)
                 ConnectManager.shared.sendFavorite(ids: [saved.id, item.id], value: true)
                 PlayerManager.shared.replaceTrack(key: key, with: saved)
                 PlayerManager.shared.syncRemoteCommandState()
@@ -157,6 +159,63 @@ final class FavoritesStore {
     }
 
     func reset() { overrides = [:] }
+}
+
+// MARK: - Listen Later
+
+/// A light, self-tending playlist: quickly stash songs/albums/playlists to hear later. It only
+/// holds songs that aren't in your favourites — favouriting one removes it from here automatically.
+@Observable
+@MainActor
+final class ListenLater {
+    static let shared = ListenLater()
+    static let name = "Listen Later"
+    private var cachedId: String?
+
+    /// The "Listen Later" playlist, found by name (or created, private, on demand).
+    func playlistId(create: Bool = true) async -> String? {
+        if let id = cachedId { return id }
+        let lists = (try? await JellyfinClient.shared.items(
+            ["IncludeItemTypes": "Playlist", "SortBy": "SortName"], cacheable: false)) ?? []
+        if let existing = lists.first(where: { $0.title == Self.name }) {
+            cachedId = existing.id
+            return existing.id
+        }
+        guard create else { return nil }
+        cachedId = try? await JellyfinClient.shared.createPlaylist(name: Self.name, ids: [])
+        return cachedId
+    }
+
+    /// Stash a song / album / playlist for later — skipping anything already in favourites.
+    func add(_ item: Item) {
+        Task {
+            do {
+                let tracks = try await JellyfinClient.shared.tracks(for: item)
+                let ids = tracks.filter { !$0.isExternal && !FavoritesStore.shared.isFavorite($0) }.map(\.id)
+                guard !ids.isEmpty else {
+                    ToastCenter.shared.show("Already in your favorites", systemImage: "star.fill")
+                    return
+                }
+                guard let id = await playlistId() else { return }
+                try await JellyfinClient.shared.addToPlaylist(id, ids: ids)
+                ToastCenter.shared.show("Added to Listen Later", systemImage: "clock")
+            } catch {
+                ToastCenter.shared.error(error)
+            }
+        }
+    }
+
+    /// Drop a track from Listen Later once it becomes a favourite (nothing if it isn't there).
+    func remove(_ trackId: String) {
+        Task {
+            guard let id = await playlistId(create: false),
+                  let entry = (try? await JellyfinClient.shared.playlistTracks(id))?.first(where: { $0.id == trackId }),
+                  let entryId = entry.playlistItemId else { return }
+            try? await JellyfinClient.shared.removeFromPlaylist(id, entryIds: [entryId])
+        }
+    }
+
+    func reset() { cachedId = nil }
 }
 
 // MARK: - Environment for presented screens

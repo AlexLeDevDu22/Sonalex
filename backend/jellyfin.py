@@ -243,6 +243,9 @@ def create_jellyfin_playlist(name: str) -> str:
             "Name": name,
             "UserId": USER_ID,
             "MediaType": "Audio",
+            # Private to its owner: Jellyfin otherwise defaults playlists to public, so every user
+            # on the server would see them. Each Sonalex user's playlists are their own.
+            "IsPublic": "false",
         },
     )
     playlist_id = r.json().get("Id")
@@ -394,40 +397,99 @@ def remove_from_favorite(path: str):
 # Cover art
 # ---------------------------------------------------------------------------
 
-def upload_playlist_cover(playlist_name: str, image_url: str):
-    """Télécharge une image depuis une URL et l'envoie comme cover de la playlist Jellyfin."""
-    refresh_library()
-    playlists = get_all_jellyfin_playlists()
-    cover_id = None
-    for playlist in playlists:
-        if playlist["Name"] == playlist_name:
-            cover_id = playlist["Id"]
-            break
-    if cover_id is None:
-        raise ValueError(f"Playlist '{playlist_name}' introuvable.")
+def set_item_cover_bytes(item_id: str, jpeg: bytes) -> bool:
+    """Set an item's primary image. Jellyfin wants the body base64-encoded (raw bytes give 500)."""
+    import base64
 
-    response = requests.get(image_url, timeout=TIMEOUT)
-    response.raise_for_status()
-    img = Image.open(BytesIO(response.content))
-    buf = BytesIO()
-    img.convert("RGB").save(buf, format="JPEG")
-    buf.seek(0)
-
-    print(f"Changing cover for playlist {playlist_name}...")
-    upload_headers = dict(HEADERS)
-    upload_headers["Content-Type"] = "image/jpeg"
-    for _ in range(30):
-        upload = requests.post(
-            f"{SERVER}/Items/{cover_id}/Images/Primary",
-            headers=upload_headers,
-            data=buf.getvalue(),
-            timeout=TIMEOUT,
-        )
-        if upload.status_code == 200:
-            print("Cover changed!")
+    headers = dict(HEADERS)
+    headers["Content-Type"] = "image/jpeg"
+    body = base64.b64encode(jpeg)
+    for _ in range(10):
+        r = requests.post(f"{SERVER}/Items/{item_id}/Images/Primary", headers=headers, data=body, timeout=TIMEOUT)
+        if r.status_code in (200, 204):
             return True
-        time.sleep(1)
+        time.sleep(0.5)
+    print(f"[Jellyfin] ⚠️ cover upload failed for {item_id}: {r.status_code}")
     return False
+
+
+def set_item_cover(item_id: str, image_url: str) -> bool:
+    """Download an image URL (a source service's playlist cover) and set it as an item's cover."""
+    try:
+        resp = requests.get(image_url, timeout=TIMEOUT)
+        resp.raise_for_status()
+        buf = BytesIO()
+        Image.open(BytesIO(resp.content)).convert("RGB").save(buf, format="JPEG", quality=90)
+        return set_item_cover_bytes(item_id, buf.getvalue())
+    except Exception as e:
+        print(f"[Jellyfin] ⚠️ cover download/upload failed for {item_id}: {e}")
+        return False
+
+
+def distinct_album_cover(playlist_id: str) -> bytes | None:
+    """A 2×2 JPEG built from up to 4 DISTINCT albums of the playlist, so a playlist's cover isn't
+    the same album four times (Jellyfin's default mosaic). None if it has no usable artwork."""
+    try:
+        r = requests.get(f"{SERVER}/Playlists/{playlist_id}/Items", headers=HEADERS,
+                         params={"UserId": USER_ID, "Limit": 300}, timeout=TIMEOUT)
+        items = r.json().get("Items", []) if r.ok else []
+    except Exception:
+        return None
+    seen, urls = set(), []
+    for it in items:
+        album = it.get("AlbumId") or it.get("Id")
+        if album in seen:
+            continue
+        seen.add(album)
+        if it.get("AlbumId") and it.get("AlbumPrimaryImageTag"):
+            img_id, tag = it["AlbumId"], it["AlbumPrimaryImageTag"]
+        else:
+            img_id, tag = it.get("Id"), (it.get("ImageTags") or {}).get("Primary")
+        if not tag:
+            continue
+        urls.append(f"{SERVER}/Items/{img_id}/Images/Primary?tag={tag}&height=320")
+        if len(urls) == 4:
+            break
+    imgs = []
+    for u in urls:
+        try:
+            resp = requests.get(u, headers=HEADERS, timeout=TIMEOUT)
+            resp.raise_for_status()
+            imgs.append(Image.open(BytesIO(resp.content)).convert("RGB"))
+        except Exception:
+            pass
+    if not imgs:
+        return None
+    size = 640
+    canvas = Image.new("RGB", (size, size))
+    if len(imgs) == 1:
+        canvas = imgs[0].resize((size, size))
+    else:
+        tile = size // 2
+        tiles = (imgs * 4)[:4]  # 2 or 3 distinct albums: repeat to fill the grid
+        for i, im in enumerate(tiles):
+            canvas.paste(im.resize((tile, tile)), ((i % 2) * tile, (i // 2) * tile))
+    buf = BytesIO()
+    canvas.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
+def fix_playlist_cover(playlist_id: str, source_image_url: str | None = None) -> bool:
+    """Give a playlist a good cover: the source service's own cover if it has one, else a 2×2
+    mosaic of distinct albums."""
+    if source_image_url:
+        if set_item_cover(playlist_id, source_image_url):
+            return True
+    data = distinct_album_cover(playlist_id)
+    return set_item_cover_bytes(playlist_id, data) if data else False
+
+
+def upload_playlist_cover(playlist_name: str, image_url: str):
+    """Set a playlist's cover from an image URL, found by name (kept for older callers)."""
+    for playlist in get_all_jellyfin_playlists():
+        if playlist["Name"] == playlist_name:
+            return set_item_cover(playlist["Id"], image_url)
+    raise ValueError(f"Playlist '{playlist_name}' introuvable.")
 
 
 if __name__ == "__main__":

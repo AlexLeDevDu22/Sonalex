@@ -54,6 +54,8 @@ struct RootView: View {
             SocialReporter.shared.start()
             await ServerFeatures.shared.refresh()
             Community.shared.startPresence()
+            await PlaylistNames.shared.load()
+            await JellyfinClient.shared.privatizeExistingPlaylists()
             // Songs on this device: offline playlists follow their changes, automatic downloads.
             await OfflineStore.shared.syncPlaylists()
             await OfflineStore.shared.autoSync()

@@ -85,6 +85,12 @@ struct HomeView: View {
                         MomentFavoriteCard(track: moment, count: MomentFavorite.shared.weekCount)
                     }
                     FriendsShelf()
+                    // Playlists right at the top: it's the first thing most sessions reach for.
+                    if !model.playlists.isEmpty {
+                        Shelf("Your Playlists", destination: .playlists) {
+                            ForEach(RecentSources.shared.sorted(model.playlists)) { ItemCard(item: $0) }
+                        }
+                    }
                     if let daily = model.daily, daily.artist != nil {
                         DailyArtistsSection(picks: daily)
                     }
@@ -96,11 +102,6 @@ struct HomeView: View {
                     }
                     if !model.mostPlayed.isEmpty {
                         SongGridShelf(title: "Most Played", songs: model.mostPlayed)
-                    }
-                    if !model.playlists.isEmpty {
-                        Shelf("Your Playlists", destination: .playlists) {
-                            ForEach(RecentSources.shared.sorted(model.playlists)) { ItemCard(item: $0) }
-                        }
                     }
                     if !model.topArtists.isEmpty {
                         Shelf("Your Artists") {

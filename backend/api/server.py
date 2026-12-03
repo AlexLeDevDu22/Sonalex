@@ -349,8 +349,8 @@ async def song_credits(title: str, artist: str, a: Auth = Depends(online)):
 
 @app.get("/api/daily")
 async def daily_picks(a: Auth = Depends(online)):
-    """Home screen: artist of the day (from your library, public page) + one to discover."""
-    return await run_in_threadpool(daily.today_picks)
+    """Home screen: artist of the day (favourites first) + one to discover."""
+    return await run_in_threadpool(daily.today_picks, a.user_id, dict(a.headers))
 
 
 @app.post("/api/debug/player", status_code=204)

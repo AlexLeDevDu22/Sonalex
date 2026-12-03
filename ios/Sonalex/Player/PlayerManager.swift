@@ -68,6 +68,8 @@ private final class TrackItem: AVPlayerItem {
         self.loader = loader
         super.init(asset: asset, automaticallyLoadedAssetKeys: ["duration", "playable"])
         preferredForwardBufferDuration = 30
+        // Keep buffering while paused so resuming a streamed song doesn't restart loading.
+        canUseNetworkResourcesForLiveStreamingWhilePaused = true
         // Online songs (YouTube's fragmented MP4, streamed while downloading): AVPlayer can reach
         // the last sample and just pause there instead of ending the item, so the queue never
         // moves on. An explicit end time makes AVPlayer end the item itself, a few ms before the
@@ -472,12 +474,15 @@ final class PlayerManager {
             MainActor.assumeIsolated {
                 guard let self, !self.isRemote else { return }
                 if reason == .oldDeviceUnavailable {
-                    // Headphones unplugged: pausing is what people expect. AVPlayer does it by
-                    // itself; the Mix engine would carry on out of the speakers.
+                    // Headphones / speaker unplugged: pausing is what people expect. The Mix engine
+                    // would carry on out of the speakers; AVPlayer usually auto-pauses but not always
+                    // (the sound stops yet the status stays "playing", so the lock screen kept
+                    // showing playing) — force it so the Apple UI reflects the pause.
                     if self.mixEngine.active {
                         self.pause()
                     } else {
                         self.wantsToPlay = false
+                        self.player.pause()
                         self.timeControlChanged()
                     }
                 } else if self.wantsToPlay, self.player.timeControlStatus == .paused, self.loadedItem != nil {
@@ -918,6 +923,10 @@ final class PlayerManager {
         if engineMode {
             mixEngine.pause()
             if loadedItem != nil { player.pause() }  // still handing over to the engine
+            // The Mix engine plays the sound, not AVPlayer, so no timeControlStatus change fires to
+            // update the lock screen / Control Center. Reflect the pause right away ourselves.
+            isPlaying = false
+            updateNowPlayingPlayback()
             persist()
             return
         }

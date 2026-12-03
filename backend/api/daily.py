@@ -98,15 +98,44 @@ def _spotify_artist(name: str) -> dict | None:
         return None
 
 
-def _pick_artist(state: dict, today: date, library: dict[str, str]) -> dict | None:
+def _favorite_artists(user_headers: dict | None, user_id: str | None, library: dict[str, str]) -> set[str]:
+    """Normalized names of the artists in the user's favorites, kept to those in `library`."""
+    if not user_headers or not user_id:
+        return set()
+    try:
+        from .library import jf_request
+
+        r = jf_request("GET", "/Items", headers=user_headers, params={
+            "userId": user_id, "Recursive": "true", "IncludeItemTypes": "Audio",
+            "Filters": "IsFavorite", "Fields": "ArtistItems", "Limit": 5000})
+        out = set()
+        for item in (r.json().get("Items", []) if r.ok else []):
+            for a in item.get("ArtistItems") or []:
+                k = normalize(a.get("Name") or "")
+                if k and k in library:
+                    out.add(k)
+        return out
+    except Exception:
+        return set()
+
+
+def _pick_artist(state: dict, today: date, library: dict[str, str], prefer: set[str] | None = None) -> dict | None:
     recent = _recent(state, "artist", today)
     fresh = [k for k in library if k not in recent]
     rng = random.Random(today.isoformat())
+    # Favourite artists first (what Alex actually loves), then the rest of the library, then — if every
+    # artist has been shown within the year — the one not seen for the longest time.
+    prefer = prefer or set()
+    fresh_fav = [k for k in fresh if k in prefer]
+    pools: list[list[str]] = []
+    if fresh_fav:
+        pools.append(rng.sample(fresh_fav, len(fresh_fav)))
     if fresh:
-        candidates = rng.sample(fresh, len(fresh))
-    else:  # fewer artists than days: the one not shown for the longest time
-        candidates = sorted(library, key=lambda k: recent.get(k, ""))
-    for k in candidates[:15]:
+        pools.append(rng.sample(fresh, len(fresh)))
+    pools.append(sorted(library, key=lambda k: recent.get(k, "")))
+    seen: set[str] = set()
+    candidates = [k for pool in pools for k in pool if not (k in seen or seen.add(k))]
+    for k in candidates[:25]:
         artist = _spotify_artist(library[k])
         if artist and normalize(artist["name"]) == k:
             return artist
@@ -128,7 +157,7 @@ def _pick_discover(state: dict, today: date, seed: dict, library: dict[str, str]
     return None
 
 
-def today_picks() -> dict:
+def today_picks(user_id: str | None = None, user_headers: dict | None = None) -> dict:
     today = date.today()
     with _lock:
         state = _load()
@@ -136,9 +165,10 @@ def today_picks() -> dict:
         if pick and pick.get("artist") and pick.get("discover"):
             return {"date": today.isoformat(), **pick}
         library = _library_artists()
+        favorites = _favorite_artists(user_headers, user_id, library)
         pick = pick or {}
         if not pick.get("artist"):
-            pick["artist"] = _pick_artist(state, today, library)
+            pick["artist"] = _pick_artist(state, today, library, prefer=favorites)
         if pick.get("artist") and not pick.get("discover"):
             pick["discover"] = _pick_discover(state, today, pick["artist"], library)
             pick["because"] = pick["artist"]["name"]

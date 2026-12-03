@@ -10,6 +10,19 @@ struct PlaylistView: View {
     @State private var showTitle = false
     @State private var confirmDelete = false
     @State private var addingSongs = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var search = ""
+
+    private var title: String { playlist.displayTitle }
+
+    /// The rows to show: everything, or what matches the in-playlist search.
+    private var shown: [Item] {
+        guard !search.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.localizedCaseInsensitiveContains(search) || $0.artistLine.localizedCaseInsensitiveContains(search)
+        }
+    }
 
     var body: some View {
         List {
@@ -44,13 +57,20 @@ struct PlaylistView: View {
                     .listRowSeparator(.hidden)
             }
 
-            ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
+            ForEach(Array(shown.enumerated()), id: \.offset) { i, track in
                 TrackRow(track: track,
                          playlist: track.playlistItemId.map { PlaylistContext(playlistId: playlist.id, entryId: $0) },
                          onRemoved: { Task { await load() } }) {
-                    player.play(tracks, startAt: i, source: playlist.title, sourceId: playlist.playbackSourceId)
+                    player.play(shown, startAt: i, source: title, sourceId: playlist.playbackSourceId)
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 12))
+            }
+
+            if shown.isEmpty && !search.isEmpty {
+                Text("No songs match “\(search)”.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    .listRowSeparator(.hidden)
             }
 
             if !tracks.isEmpty {
@@ -62,7 +82,8 @@ struct PlaylistView: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle(showTitle ? playlist.title : "")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in playlist")
+        .navigationTitle(showTitle ? title : "")
         .navigationBarTitleDisplayMode(.inline)
         .onScrollGeometryChange(for: Bool.self) { geo in
             geo.contentOffset.y + geo.contentInsets.top > 360
@@ -81,6 +102,7 @@ struct PlaylistView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { addingSongs = true } label: { Label("Add Songs", systemImage: "plus") }
+                    Button { newName = title; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                     ItemMenu(item: playlist)
                     Section {
                         Button(role: .destructive) { confirmDelete = true } label: {
@@ -94,7 +116,7 @@ struct PlaylistView: View {
             AddSongsSheet(playlist: playlist, alreadyIn: Set(tracks.map(\.id))) { Task { await load() } }
                 .appEnvironment()
         }
-        .confirmationDialog("Delete “\(playlist.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Delete “\(title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) {
                 Task {
                     do {
@@ -104,6 +126,13 @@ struct PlaylistView: View {
                 }
             }
         }
+        .alert("Rename Playlist", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { Task { await PlaylistNames.shared.rename(playlist.id, to: newName) } }
+        } message: {
+            Text("Your own name for this playlist. Its real name on the server (and on Spotify/Deezer) stays the same.")
+        }
         .libraryTask { await load() }
     }
 
@@ -111,13 +140,13 @@ struct PlaylistView: View {
         DetailHeader {
             ArtworkView(item: playlist, points: 270, cornerRadius: 10)
         } info: {
-            Text(playlist.title)
+            Text(title)
                 .font(.title2.bold())
             Text("Playlist")
                 .font(.title3)
                 .foregroundStyle(.secondary)
-            PlayShuffleButtons(onPlay: { player.play(tracks, shuffle: false, source: playlist.title, sourceId: playlist.playbackSourceId) },
-                               onShuffle: { player.play(tracks, shuffle: true, source: playlist.title, sourceId: playlist.playbackSourceId) },
+            PlayShuffleButtons(onPlay: { player.play(tracks, shuffle: false, source: title, sourceId: playlist.playbackSourceId) },
+                               onShuffle: { player.play(tracks, shuffle: true, source: title, sourceId: playlist.playbackSourceId) },
                                ready: !tracks.isEmpty)
                 .padding(.top, 16)
                 .disabled(!loading && tracks.isEmpty)
@@ -126,7 +155,9 @@ struct PlaylistView: View {
 
     private func load() async {
         if let t = try? await JellyfinClient.shared.playlistTracks(playlist.id) {
-            withAnimation { tracks = t }
+            // Newest additions on top (Jellyfin returns playlist items oldest-first), so the songs
+            // just added are reachable straight away without scrolling to the bottom.
+            withAnimation { tracks = Array(t.reversed()) }
         }
         loading = false
     }

@@ -360,7 +360,8 @@ struct ScrubberView: View {
 
     var body: some View {
         let duration = max(player.duration, 0.1)
-        let progress = dragProgress ?? min(max(player.currentTime / duration, 0), 1)
+        // Until the duration is known (0), keep the bar empty instead of letting currentTime/0.1 peg it full.
+        let progress = dragProgress ?? (player.duration > 0 ? min(max(player.currentTime / duration, 0), 1) : 0)
         let active = dragProgress != nil
 
         VStack(spacing: compact ? 3 : 8) {

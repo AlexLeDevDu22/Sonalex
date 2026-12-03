@@ -103,6 +103,42 @@ enum MusicService: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Playlist name overrides
+
+/// Personal display names for playlists. A shared/imported playlist (e.g. a Spotify one by someone
+/// else) keeps its real name on the server; the user can give it their own name just for themselves.
+@Observable
+final class PlaylistNames {
+    static let shared = PlaylistNames()
+    private(set) var overrides: [String: String] = [:]
+
+    func load() async {
+        struct R: Decodable { var playlistNames: [String: String]? }
+        if let r: R = try? await SonalexAPI.shared.fetch("/api/me/playlist-names") {
+            overrides = r.playlistNames ?? [:]
+        }
+    }
+
+    func name(for id: String) -> String? { overrides[id] }
+
+    func reset() { overrides = [:] }
+
+    func rename(_ id: String, to name: String?) async {
+        let clean = (name ?? "").trimmingCharacters(in: .whitespaces)
+        if clean.isEmpty { overrides.removeValue(forKey: id) } else { overrides[id] = clean }
+        _ = try? await SonalexAPI.shared.send("/api/me/playlist-name", method: "PUT",
+                                              body: ["playlistId": id, "name": clean])
+    }
+}
+
+extension Item {
+    /// What to show for this item: a playlist's personal name override if the user set one, else its real title.
+    var displayTitle: String {
+        if isPlaylist, let custom = PlaylistNames.shared.name(for: id) { return custom }
+        return title
+    }
+}
+
 // MARK: - Store
 
 /// The other people on this server (when it has several users): who they are, what they listen
@@ -217,9 +253,11 @@ final class Community {
     }
 
     func reset() {
+        stopPresence()
         me = nil
         users = []
         requests = []
+        listeningByItem = [:]
     }
 
     // MARK: Signing up (no account yet: plain requests to the server's address)

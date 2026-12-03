@@ -216,7 +216,7 @@ struct CollectionRow: View {
                     if player.isQueueSource(item) {
                         EqualizerBars(animating: player.isPlaying).scaleEffect(0.75).frame(width: 14, height: 11)
                     }
-                    Text(item.title)
+                    Text(item.displayTitle)
                         .font(.body)
                         .foregroundStyle(player.isQueueSource(item) ? Color.appAccent : .primary)
                         .lineLimit(1)

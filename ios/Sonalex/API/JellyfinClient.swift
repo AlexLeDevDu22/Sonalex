@@ -373,7 +373,24 @@ final class JellyfinClient {
         async let albums = items(["searchTerm": term, "IncludeItemTypes": "MusicAlbum", "Limit": "24"])
         async let songs = items(["searchTerm": term, "IncludeItemTypes": "Audio", "Limit": "60"])
         async let playlists = items(["searchTerm": term, "IncludeItemTypes": "Playlist", "Limit": "20"])
-        return try await SearchResults(artists: artists.items, albums: albums, songs: songs, playlists: playlists)
+        return try await SearchResults(artists: artists.items, albums: albums,
+                                       songs: Self.favoritesFirst(songs, term: term), playlists: playlists)
+    }
+
+    /// Order song hits: an exact title match first, then favourites, then the rest — keeping the
+    /// server's relevance order within each group (a stable sort).
+    static func favoritesFirst(_ songs: [Item], term: String) -> [Item] {
+        let q = term.trimmingCharacters(in: .whitespaces).lowercased()
+        func rank(_ s: Item) -> Int {
+            if !q.isEmpty, s.title.lowercased() == q { return 0 }
+            return s.isFavoriteOnServer ? 1 : 2
+        }
+        return songs.enumerated()
+            .sorted { a, b in
+                let ra = rank(a.element), rb = rank(b.element)
+                return ra == rb ? a.offset < b.offset : ra < rb
+            }
+            .map(\.element)
     }
 
     /// Every playable track behind an item.
@@ -399,13 +416,35 @@ final class JellyfinClient {
 
     @discardableResult
     func createPlaylist(name: String, ids: [String]) async throws -> String? {
+        // IsPublic:false keeps a new playlist private to its owner — Jellyfin otherwise makes
+        // playlists visible to every user on the server.
         let data = try await send("/Playlists", method: "POST",
-                                  body: ["Name": name, "Ids": ids, "UserId": userId, "MediaType": "Audio"],
+                                  body: ["Name": name, "Ids": ids, "UserId": userId, "MediaType": "Audio", "IsPublic": false],
                                   invalidates: "Playlist")
         struct Created: Decodable { var id: String? }
         let id = (try? Self.decoder.decode(Created.self, from: data))?.id
         if let id { SonalexAPI.shared.syncPlaylist(id) }
         return id
+    }
+
+    /// Make a playlist private (owner only). Jellyfin needs the owner's own session to change this,
+    /// so it runs from the app, not the server's admin key. Only `IsPublic` changes — items untouched.
+    func setPlaylistPrivate(_ playlistId: String) async throws {
+        try await send("/Playlists/\(playlistId)", method: "POST", body: ["IsPublic": false])
+    }
+
+    /// One-time cleanup: playlists created before this build defaulted to public (visible to every
+    /// user on the server). Flip the signed-in user's own playlists to private. Updating a playlist
+    /// the user doesn't own just fails and is ignored, so this only affects their own.
+    func privatizeExistingPlaylists() async {
+        let key = "jm.privatizedPlaylists.\(userId)"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        guard let playlists = try? await items(["IncludeItemTypes": "Playlist", "SortBy": "SortName"], cacheable: false) else { return }
+        // Send the name too so a terse update can't blank it; items stay untouched (no Ids sent).
+        for pl in playlists {
+            try? await send("/Playlists/\(pl.id)", method: "POST", body: ["Name": pl.title, "IsPublic": false])
+        }
+        UserDefaults.standard.set(true, forKey: key)
     }
 
     func addToPlaylist(_ playlistId: String, ids: [String]) async throws {

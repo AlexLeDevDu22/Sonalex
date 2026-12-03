@@ -72,9 +72,11 @@ private struct SocialSongRow: View {
     let song: SocialSong
     var detail: String? = nil
     @Environment(PlayerManager.self) private var player
+    @Environment(AppRouter.self) private var router
+    @State private var working = false
 
     var body: some View {
-        Button(action: play) {
+        Button { Task { await act { player.play([$0], autoplay: $0.isExternal) } } } label: {
             HStack(spacing: 12) {
                 ArtworkView(url: song.artworkURL, cornerRadius: 6)
                     .frame(width: 46, height: 46)
@@ -86,20 +88,49 @@ private struct SocialSongRow: View {
                 if let detail {
                     Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                if song.yourItemId != nil {
-                    Image(systemName: "play.circle.fill").foregroundStyle(Color.appAccent)
+                if working {
+                    ProgressView().controlSize(.small)
+                } else {
+                    // Filled when the viewer already has the song; outlined when it would stream from the catalog.
+                    Image(systemName: song.yourItemId != nil ? "play.circle.fill" : "play.circle")
+                        .foregroundStyle(Color.appAccent)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(song.yourItemId == nil)
+        .contextMenu {
+            Button { Task { await act { player.playNext([$0]); ToastCenter.shared.show("Playing Next", systemImage: "text.line.first.and.arrowtriangle.forward") } } } label: {
+                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button { Task { await act { player.addToQueue([$0]); ToastCenter.shared.show("Added to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") } } } label: {
+                Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+            Button { Task { await act { router.addToPlaylist = $0 } } } label: {
+                Label("Add to a Playlist…", systemImage: "text.badge.plus")
+            }
+        }
     }
 
-    private func play() {
-        guard let id = song.yourItemId else { return }
-        Task {
-            if let item = try? await JellyfinClient.shared.item(id) { player.play([item], autoplay: true) }
+    /// Resolve the song to something playable — the viewer's own copy if they have it, else the
+    /// online catalog by title + artist — then use it. So a friend's song you don't own still plays.
+    private func act(_ use: @escaping (Item) -> Void) async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        if let id = song.yourItemId, let item = try? await JellyfinClient.shared.item(id) {
+            use(item)
+            return
+        }
+        guard ServerFeatures.shared.online else {
+            ToastCenter.shared.show("“\(song.title ?? "This song")” isn't in your library", systemImage: "exclamationmark.circle")
+            return
+        }
+        let query = [song.title, song.artist].compactMap { $0 }.joined(separator: " ")
+        if let res = try? await SonalexAPI.shared.search(query), let track = res.tracks.first {
+            use(track.item)
+        } else {
+            ToastCenter.shared.show("Couldn't find “\(song.title ?? "")” online", systemImage: "magnifyingglass")
         }
     }
 }
@@ -134,9 +165,21 @@ struct FriendsView: View {
             }
         }
         .navigationTitle("Friends")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let me = community.me {
+                    // Your own profile and stats, one tap from the top-right.
+                    NavigationLink(value: Route.friend(id: me.id, name: me.name)) {
+                        Avatar(name: me.name, size: 30)
+                    }
+                    .accessibilityLabel("Your profile")
+                }
+            }
+        }
         .overlay { if !loaded { ProgressView() } }
         .refreshable { await community.refreshUsers() }
         .task {
+            await community.refreshMe()
             await community.refreshUsers()
             await community.refreshRequests()
             loaded = true

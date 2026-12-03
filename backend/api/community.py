@@ -240,6 +240,32 @@ def me_library_scope(body: LibraryScopeBody, a: Auth = Depends(auth)):
     return {"onlyLiked": body.onlyLiked, "syncing": syncing}
 
 
+class PlaylistNameBody(BaseModel):
+    playlistId: str
+    name: str | None = None
+
+
+@router.put("/api/me/playlist-name")
+def me_playlist_name(body: PlaylistNameBody, a: Auth = Depends(auth)):
+    """A personal display name for a playlist (e.g. a shared Spotify one), without touching the real
+    Jellyfin/Spotify name the sync keeps. Empty name clears the override."""
+    account = _me(a)
+    names = dict(account.get("playlistNames") or {})
+    clean = (body.name or "").strip()
+    if clean:
+        names[body.playlistId] = clean[:120]
+    else:
+        names.pop(body.playlistId, None)
+    accounts.update(account["id"], playlistNames=names)
+    return {"playlistNames": names}
+
+
+@router.get("/api/me/playlist-names")
+def me_playlist_names(a: Auth = Depends(auth)):
+    """The user's personal playlist name overrides: {playlistId: name}."""
+    return {"playlistNames": _me(a).get("playlistNames") or {}}
+
+
 @router.post("/api/me/sync", status_code=202)
 def me_sync(a: Auth = Depends(auth)):
     """Sync now (Spotify / Deezer) instead of waiting for the night."""

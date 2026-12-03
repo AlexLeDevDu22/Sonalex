@@ -39,6 +39,9 @@ struct ItemMenu: View {
                 Button { router.addToPlaylist = item } label: {
                     Label("Add to a Playlist…", systemImage: "text.badge.plus")
                 }
+                Button { ListenLater.shared.add(item) } label: {
+                    Label("Listen Later", systemImage: "clock")
+                }
             }
             if !item.isExternal, item.isSong || item.isAlbum || item.isPlaylist {
                 let store = OfflineStore.shared

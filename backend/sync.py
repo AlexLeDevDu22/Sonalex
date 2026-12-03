@@ -236,6 +236,17 @@ def sync_playlists():
             print(f"[Sync] Nouvelle playlist Spotify '{sp_data['name']}' → création dans Jellyfin")
 
             create_playlist(sp_data["name"], sp_id, sp_data["snapshot_id"], sp_data["editable"])
+            # Give it the Spotify cover (the user's own, or Spotify's mosaic) instead of Jellyfin's.
+            try:
+                import jellyfin as _jf
+                from api import catalog as _cat
+                jf_id = PLAYLISTS_JSON.get(sp_id, {}).get("jellyfin_id")
+                img = (sp_data.get("image")
+                       or ((_cat.sp_get(f"/playlists/{sp_id}").get("images") or [{}])[0] or {}).get("url"))
+                if jf_id:
+                    _jf.fix_playlist_cover(jf_id, source_image_url=img)
+            except Exception as e:
+                print(f"[Sync] cover for '{sp_data['name']}' skipped: {e}")
             # On va traiter les tracks ci-dessous dans la boucle principale
 
     # -----------------------------------------------------------------------

@@ -93,6 +93,7 @@ def sync() -> dict:
             if p.get("is_loved_track"):
                 continue  # the favorites, already above
             playlists[str(p["id"])] = {"name": p.get("title") or "Playlist",
+                                       "picture": p.get("picture_xl") or p.get("picture_big") or p.get("picture"),
                                        "tracks": [str(t["id"]) for t in _all(f"/playlist/{p['id']}/tracks")
                                                   if t.get("readable", True)]}
     wanted = list(dict.fromkeys(favorites + [t for p in playlists.values() for t in p["tracks"]]))
@@ -129,6 +130,8 @@ def sync() -> dict:
         jf_id = (known.get(pid) or {}).get("jellyfinId")
         if not jellyfin.jellyfin_playlist_exists(jf_id):
             jf_id = jellyfin.create_jellyfin_playlist(p["name"])
+            # Deezer's own cover (the user's, or a nice mosaic), instead of Jellyfin's default.
+            jellyfin.fix_playlist_cover(jf_id, source_image_url=p.get("picture"))
         current = [i["Id"] for i in jellyfin.get_jellyfin_playlist_items(jf_id)]
         target = [jellyfin.get_item_id_from_path(paths[t]) for t in p["tracks"] if t in paths]
         target = [t for t in dict.fromkeys(target) if t]
