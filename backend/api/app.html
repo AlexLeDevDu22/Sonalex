@@ -251,6 +251,12 @@ const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 
 let sess = null;
 try { sess = JSON.parse(localStorage.getItem("sonalex.web.session") || "null"); } catch {}
 
+// Playlists other users shared with me: id → { owner, ownerName, canEdit }.
+let sharedPls = {};
+async function loadShared() {
+  try { sharedPls = ((await sx("/api/me/shared-playlists")) || {}).shared || {}; } catch {}
+}
+
 function deviceId() {
   let d = localStorage.getItem("sonalex.web.device");
   if (!d) { d = "web-" + (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)); localStorage.setItem("sonalex.web.device", d); }
@@ -338,9 +344,14 @@ function logout() {
   renderLogin();
 }
 
+// What this server allows at sign-up (name, open to new users, which services).
+async function serverInfo() {
+  try { return await (await fetch(BASE + "/api/accounts/info")).json(); } catch { return {}; }
+}
+
 async function renderLogin(error = "") {
-  let serverName = "Sonalex";
-  try { const info = await (await fetch("/System/Info/Public")).json(); serverName = info.ServerName || serverName; } catch {}
+  const info = await serverInfo();
+  const serverName = info.serverName || "Sonalex";
   const root = document.getElementById("root");
   root.innerHTML = "";
   const form = $(`<form class="login-wrap"><div class="login">
@@ -350,8 +361,10 @@ async function renderLogin(error = "") {
     <input name="u" placeholder="Nom d'utilisateur" autocomplete="username" autocapitalize="none" autocorrect="off">
     <input name="p" type="password" placeholder="Mot de passe" autocomplete="current-password">
     <button class="submit" type="submit">Se connecter</button>
+    ${info.signups ? `<button type="button" class="btn" id="go-signup" style="margin-top:10px">Créer un compte</button>` : ""}
     <div class="err">${esc(error)}</div>
   </div></form>`);
+  form.querySelector("#go-signup")?.addEventListener("click", () => renderSignup(info));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const u = form.u.value.trim(), p = form.p.value;
@@ -376,6 +389,93 @@ async function renderLogin(error = "") {
     }
   });
   root.appendChild(form);
+}
+
+// ---------- sign-up (request an account; the server's owner approves it) ----------
+const SIGNUP_KEY = "sonalex.web.signup";
+
+function renderSignup(info) {
+  const root = document.getElementById("root");
+  root.innerHTML = "";
+  const p = info.providers || { none: true };
+  const svc = [p.none ? `<option value="none">Aucun (je cherche dans la bibliothèque)</option>` : "",
+               p.deezer ? `<option value="deezer">Deezer</option>` : "",
+               p.spotify ? `<option value="spotify">Spotify</option>` : ""].join("");
+  const form = $(`<form class="login-wrap"><div class="login">
+    <div class="logo">♪</div>
+    <h1>Créer un compte</h1>
+    <div class="srv">sur ${esc(info.serverName || "Sonalex")}</div>
+    <input name="u" placeholder="Ton nom" autocomplete="username" autocapitalize="words" autocorrect="off">
+    <input name="p" type="password" placeholder="Mot de passe" autocomplete="new-password">
+    <select name="svc" class="field">${svc}</select>
+    <input name="deezer" class="field" style="display:none" placeholder="Ton profil Deezer (lien ou identifiant)">
+    <textarea name="sptoken" class="field" style="display:none" rows="3" placeholder="Colle ton token Spotify"></textarea>
+    <button class="submit" type="submit">Envoyer la demande</button>
+    <button type="button" class="btn" id="back-login" style="margin-top:10px">J'ai déjà un compte</button>
+    <div class="err"></div>
+  </div></form>`);
+  const sel = form.querySelector("[name=svc]"), dz = form.querySelector("[name=deezer]"), sp = form.querySelector("[name=sptoken]");
+  sel.addEventListener("change", () => {
+    dz.style.display = sel.value === "deezer" ? "" : "none";
+    sp.style.display = sel.value === "spotify" ? "" : "none";
+  });
+  form.querySelector("#back-login").addEventListener("click", () => renderLogin());
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector(".submit"), err = form.querySelector(".err");
+    const name = form.u.value.trim(), pw = form.p.value;
+    if (name.length < 2 || pw.length < 6) { err.textContent = "Choisis un nom et un mot de passe (6 caractères min)."; return; }
+    btn.disabled = true; btn.textContent = "Envoi…";
+    try {
+      const body = { name, password: pw, provider: sel.value,
+                     deezer: sel.value === "deezer" ? dz.value.trim() || null : null,
+                     spotifyToken: sel.value === "spotify" ? sp.value.trim() || null : null };
+      const r = await fetch(BASE + "/api/accounts/request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || "Demande impossible (" + r.status + ")");
+      const signup = { id: d.id, secret: d.secret, name: d.name || name };
+      localStorage.setItem(SIGNUP_KEY, JSON.stringify(signup));
+      renderPending(signup);
+    } catch (err2) {
+      btn.disabled = false; btn.textContent = "Envoyer la demande";
+      form.querySelector(".err").textContent = err2.message;
+    }
+  });
+  root.appendChild(form);
+}
+
+// Waiting for the owner to approve — polls until accepted, then sends them to sign in.
+async function renderPending(signup) {
+  const root = document.getElementById("root");
+  root.innerHTML = "";
+  const box = $(`<div class="login-wrap"><div class="login">
+    <div class="logo">♪</div>
+    <h1>Demande envoyée</h1>
+    <div class="srv">Bonjour ${esc(signup.name)} — en attente de validation par l'administrateur du serveur.</div>
+    <div class="srv" id="pend-state" style="margin-top:14px">Vérification…</div>
+    <button type="button" class="btn" id="cancel-signup" style="margin-top:16px">Annuler</button>
+  </div></div>`);
+  root.appendChild(box);
+  box.querySelector("#cancel-signup").addEventListener("click", () => { localStorage.removeItem(SIGNUP_KEY); renderLogin(); });
+  const state = box.querySelector("#pend-state");
+  let stop = false;
+  async function poll() {
+    if (stop) return;
+    try {
+      const r = await fetch(`${BASE}/api/accounts/request/${signup.id}?secret=${encodeURIComponent(signup.secret)}`);
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.status === "approved") {
+        stop = true; localStorage.removeItem(SIGNUP_KEY);
+        state.textContent = "Compte validé ! Tu peux te connecter.";
+        setTimeout(() => renderLogin(), 1500);
+        return;
+      }
+      if (r.ok && d.status === "denied") { stop = true; localStorage.removeItem(SIGNUP_KEY); state.textContent = "Demande refusée."; return; }
+      state.textContent = "En attente de validation…";
+    } catch { state.textContent = "Connexion au serveur…"; }
+    if (!stop) setTimeout(poll, 5000);
+  }
+  poll();
 }
 
 // ---------- app shell ----------
@@ -666,18 +766,66 @@ async function viewDetail(view, kind, id) {
     const [info, tracks] = await Promise.all([jf(`/Items/${id}?userId=${sess.userId}`).then(track), jfItems({ ArtistIds: id, IncludeItemTypes: "Audio", SortBy: "PlayCount,SortName", SortOrder: "Descending", Limit: "100" })]);
     head = info; songs = tracks;
   }
-  const kindLabel = { album: "Album", playlist: "Playlist", artist: "Artiste" }[kind];
+  const shared = kind === "playlist" ? sharedPls[id] : null;
+  const kindLabel = kind === "playlist"
+    ? (shared ? "Partagée par " + esc(shared.ownerName || "quelqu’un") : "Playlist")
+    : { album: "Album", artist: "Artiste" }[kind];
+  // My own playlist → I can manage who it's shared with.
+  const canShare = kind === "playlist" && !shared;
   view.innerHTML = `<div class="page">
     <div class="dhead ${kind === "artist" ? "round" : ""}">
       ${coverBig(head)}
       <div class="meta"><div class="kind">${kindLabel}</div><h1>${esc(head.name)}</h1>
         <div class="sub">${esc(head.artistLine || "")}${head.year ? " · " + head.year : ""} · ${songs.length} titres</div>
         <div class="actions"><button class="btn primary" id="playall">${ICON.play} Lecture</button>
-          <button class="btn" id="shufall">${ICON.shuffle} Aléatoire</button></div></div>
+          <button class="btn" id="shufall">${ICON.shuffle} Aléatoire</button>
+          ${canShare ? `<button class="btn" id="sharebtn">${ICON.users || ICON.device} Partager</button>` : ""}</div></div>
     </div><div class="rows" id="detrows"></div></div>`;
   fillRows(view.querySelector("#detrows"), songs, kind !== "artist");
   view.querySelector("#playall").onclick = () => player.playList(songs, 0, { name: head.name });
   view.querySelector("#shufall").onclick = () => player.playList(shuffle(songs.slice()), 0, { name: head.name, shuffled: true });
+  view.querySelector("#sharebtn")?.addEventListener("click", () => openShare(id, head.name));
+}
+
+// Share a playlist with other people on the server (owner only). Each one: no access / can view /
+// can edit. The owner stays the owner; Jellyfin enforces that only the owner may manage this.
+async function openShare(id, name) {
+  let users = [];
+  try { users = ((await sx("/api/social/users")) || {}).users || []; } catch {}
+  users = users.filter((u) => !u.isMe);
+  let members = {};
+  try {
+    const r = (await sx(`/api/me/playlists/${id}/shares`)) || {};
+    (r.shares || []).forEach((m) => { members[m.id] = m.canEdit; });
+  } catch {}
+  const level = (uid) => (uid in members ? (members[uid] ? "edit" : "view") : "none");
+  const rows = users.length ? users.map((u) => `<div class="opt" style="justify-content:space-between">
+      <div style="display:flex;align-items:center;gap:10px">${avatarHTML(u.name, 30)}<div>${esc(u.name)}</div></div>
+      <select data-u="${u.id}">
+        <option value="none">Aucun accès</option>
+        <option value="view">Lecture</option>
+        <option value="edit">Modification</option>
+      </select></div>`).join("")
+    : `<div class="sub" style="padding:8px 0">Personne d’autre n’a encore rejoint ce serveur.</div>`;
+  const dlg = $(`<dialog><div class="dlg"><h3>Partager « ${esc(name)} »</h3>
+    <div class="sub" style="margin:-4px 0 10px">Tu restes le créateur. Les personnes choisies voient la playlist dans leur bibliothèque ; « Modification » les autorise à ajouter ou retirer des titres.</div>
+    ${rows}</div></dialog>`);
+  document.body.appendChild(dlg); dlg.showModal();
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.querySelectorAll("select[data-u]").forEach((sel) => {
+    sel.value = level(sel.dataset.u);
+    sel.addEventListener("change", async () => {
+      const uid = sel.dataset.u, val = sel.value;
+      sel.disabled = true;
+      try {
+        if (val === "none") { await sx(`/api/me/playlists/${id}/shares/${uid}`, { method: "DELETE" }); delete members[uid]; }
+        else { await sx(`/api/me/playlists/${id}/shares`, { method: "PUT", body: JSON.stringify({ userId: uid, canEdit: val === "edit" }) }); members[uid] = val === "edit"; }
+        toast("Partage mis à jour");
+      } catch (e) { alert(e.message); sel.value = level(uid); }
+      sel.disabled = false;
+    });
+  });
 }
 function coverBig(it) {
   const u = artUrl(it, 220);
@@ -757,6 +905,33 @@ function toast(msg) {
   document.body.appendChild(t); setTimeout(() => t.remove(), 1900);
 }
 
+// The play queue: see what's coming, jump to a track, or drop an upcoming one.
+function openQueue() {
+  if (!player.queue.length) { toast("La file est vide"); return; }
+  const rowHTML = (t, i) => `<div class="opt ${i === player.index ? "playing" : ""}" data-qi="${i}" style="justify-content:space-between;${i < player.index ? "opacity:.5" : ""}">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <img style="width:40px;height:40px;border-radius:6px;object-fit:cover" src="${esc(artUrl(t, 40))}" onerror="this.style.visibility='hidden'">
+        <div style="min-width:0"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</div>
+          <div style="color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.artistLine || "")}</div></div>
+      </div>
+      ${i > player.index ? `<button class="iconbtn" data-rm="${i}" title="Retirer">✕</button>` : (i === player.index ? `<span style="color:var(--accent)">♪</span>` : "")}
+    </div>`;
+  const dlg = $(`<dialog><div class="dlg"><h3>File d'attente</h3>
+    <div style="max-height:60vh;overflow:auto;margin:0 -6px">${player.queue.map(rowHTML).join("")}</div></div></dialog>`);
+  document.body.appendChild(dlg); dlg.showModal();
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.querySelectorAll("[data-qi]").forEach((el) => el.addEventListener("click", (e) => {
+    if (e.target.closest("[data-rm]")) return;
+    player.playAt(+el.dataset.qi); dlg.close();
+  }));
+  dlg.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    player.removeAt(+b.dataset.rm);
+    b.closest(".opt").remove();
+  }));
+}
+
 // ---------- player (local) ----------
 const player = {
   audio: new Audio(),
@@ -798,6 +973,29 @@ const player = {
   prev() {
     if (this.audio.currentTime > 4 || this.index === 0) { this.audio.currentTime = 0; return; }
     this.index--; this.load(true);
+  },
+  // Shuffle the upcoming tracks (keeping the current one), restoring the order when turned off.
+  setShuffle(on) {
+    this.shuffle = on;
+    const cur = this.current;
+    if (on) {
+      this._unshuffled = this.queue.slice();
+      const rest = this.queue.filter((_, i) => i !== this.index);
+      this.queue = (cur ? [cur] : []).concat(shuffle(rest));
+      this.index = cur ? 0 : -1;
+    } else if (this._unshuffled) {
+      this.queue = this._unshuffled; this._unshuffled = null;
+      this.index = cur ? this.queue.findIndex((t) => t === cur) : -1;
+    }
+    this.broadcast(); renderNowBar();
+  },
+  // Jump to a track in the queue, or drop an upcoming one (the Queue panel).
+  playAt(i) { if (i >= 0 && i < this.queue.length) { this.index = i; this.load(true); } },
+  removeAt(i) {
+    if (i <= this.index || i >= this.queue.length) return;
+    this.queue.splice(i, 1);
+    if (this._unshuffled) this._unshuffled = this.queue.slice();
+    this.broadcast();
   },
   seek(frac) { if (this.current) this.audio.currentTime = frac * (this.audio.duration || this.current.duration || 0); },
   setVolume(v) { this.volume = Math.min(1, Math.max(0, v)); this.audio.volume = this.volume; this.renderBar(); connect.send({ type: "volume", level: this.volume }); },
@@ -868,6 +1066,7 @@ function renderNowBar() {
     </div>
     <div class="right">
       <button class="np-pp" title="Lecture/Pause">${playing ? ICON.pause : ICON.play}</button>
+      <button class="queuebtn" title="File d'attente">${ICON.list}</button>
       <button class="devbtn2" title="Appareils">${ICON.device}</button>
       ${ICON.vol}
       <div class="vol"><div class="fill" style="width:${player.volume * 100}%"></div></div>
@@ -877,9 +1076,10 @@ function renderNowBar() {
   q(".np-pp").onclick = () => player.toggle();
   q(".btns button[title='Précédent']").onclick = () => player.prev();
   q(".btns button[title='Suivant']").onclick = () => player.next(false);
-  q(".shuffle").onclick = () => { player.shuffle = !player.shuffle; renderNowBar(); };
+  q(".shuffle").onclick = () => player.setShuffle(!player.shuffle);
   q(".repeat").onclick = () => { player.repeat = player.repeat === "off" ? "all" : player.repeat === "all" ? "one" : "off"; renderNowBar(); };
   q(".devbtn2").onclick = openDevices;
+  q(".queuebtn").onclick = openQueue;
   seekBind(q(".seek"), (f) => player.seek(f));
   const vol = q(".vol"); vol.onclick = (e) => { const r = vol.getBoundingClientRect(); player.setVolume((e.clientX - r.left) / r.width); };
   player.markPlaying();
@@ -976,9 +1176,10 @@ function openMe() {
 }
 
 // ---------- boot ----------
-function boot() {
+async function boot() {
   renderShell();
   connect.open();
+  await loadShared();
   route();
 }
 window.addEventListener("hashchange", route);
@@ -990,7 +1191,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 player.init();
-if (sess) boot(); else renderLogin();
+let pendingSignup = null;
+try { pendingSignup = JSON.parse(localStorage.getItem(SIGNUP_KEY) || "null"); } catch {}
+if (sess) boot();
+else if (pendingSignup && pendingSignup.id) renderPending(pendingSignup);
+else renderLogin();
 </script>
 </body>
 </html>

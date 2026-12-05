@@ -2,6 +2,25 @@ import Observation
 import SwiftUI
 import UIKit
 
+// MARK: - Background-safe writes
+
+/// Runs a short server write (favourite, add-to-playlist, save) under a UIKit background-task
+/// assertion, so it still finishes when the app is sent to the background right after the tap.
+/// iOS grants ~30 s — ample for a POST. A hard force-quit still cuts it short; the save of an
+/// *online* song is safe there anyway, since the Pi applies the favourite / playlist itself once
+/// the request reaches it (saver.save), independently of the app staying alive.
+@MainActor
+func withBackgroundWrite(_ name: String, _ job: @escaping () async -> Void) {
+    #if targetEnvironment(macCatalyst)
+    Task { await job() }
+    #else
+    var id: UIBackgroundTaskIdentifier = .invalid
+    let end = { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+    id = UIApplication.shared.beginBackgroundTask(withName: name) { MainActor.assumeIsolated(end) }
+    Task { await job(); end() }
+    #endif
+}
+
 // MARK: - Images
 
 /// Memory cache on top of URLCache (disk). Decodes off the main thread so scrolling stays smooth.
@@ -119,12 +138,12 @@ final class FavoritesStore {
         PlayerManager.shared.syncRemoteCommandState()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if newValue { ListenLater.shared.remove(item.id) }  // a favourite doesn't belong in "Listen Later"
-        Task {
+        withBackgroundWrite("favorite") {
             do {
                 try await JellyfinClient.shared.setFavorite(item.id, newValue)
                 ConnectManager.shared.sendFavorite(ids: [item.id], value: newValue)
             } catch {
-                overrides[item.id] = !newValue
+                self.overrides[item.id] = !newValue
                 ToastCenter.shared.error(error)
             }
         }
@@ -142,7 +161,7 @@ final class FavoritesStore {
         overrides[item.id] = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         ToastCenter.shared.show("Adding to your library…", systemImage: "arrow.down.circle")
-        Task {
+        withBackgroundWrite("saveOnline") {
             do {
                 let saved = try await SonalexAPI.shared.save(key, favorite: true)
                 overrides[saved.id] = true
@@ -188,7 +207,7 @@ final class ListenLater {
 
     /// Stash a song / album / playlist for later — skipping anything already in favourites.
     func add(_ item: Item) {
-        Task {
+        withBackgroundWrite("listenLater.add") {
             do {
                 let tracks = try await JellyfinClient.shared.tracks(for: item)
                 let ids = tracks.filter { !$0.isExternal && !FavoritesStore.shared.isFavorite($0) }.map(\.id)
@@ -207,8 +226,8 @@ final class ListenLater {
 
     /// Drop a track from Listen Later once it becomes a favourite (nothing if it isn't there).
     func remove(_ trackId: String) {
-        Task {
-            guard let id = await playlistId(create: false),
+        withBackgroundWrite("listenLater.remove") {
+            guard let id = await self.playlistId(create: false),
                   let entry = (try? await JellyfinClient.shared.playlistTracks(id))?.first(where: { $0.id == trackId }),
                   let entryId = entry.playlistItemId else { return }
             try? await JellyfinClient.shared.removeFromPlaylist(id, entryIds: [entryId])

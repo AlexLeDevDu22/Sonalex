@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct PlaylistView: View {
     let playlist: Item
@@ -13,8 +14,14 @@ struct PlaylistView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var search = ""
+    @State private var managingAccess = false
 
     private var title: String { playlist.displayTitle }
+
+    /// Mine to manage, or shared with me by someone else (and may I edit it)?
+    private var isMine: Bool { PlaylistSharing.shared.isMine(playlist.id) }
+    private var canEdit: Bool { PlaylistSharing.shared.canEdit(playlist.id) }
+    private var sharedBy: SharedPlaylistInfo? { PlaylistSharing.shared.sharedBy(playlist.id) }
 
     /// The rows to show: everything, or what matches the in-playlist search.
     private var shown: [Item] {
@@ -30,20 +37,22 @@ struct PlaylistView: View {
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
 
-            Button { addingSongs = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "plus")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(Color.appAccent)
-                        .frame(width: 48, height: 48)
-                        .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    Text("Add Songs").foregroundStyle(Color.appAccent)
-                    Spacer()
+            if canEdit {
+                Button { addingSongs = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(Color.appAccent)
+                            .frame(width: 48, height: 48)
+                            .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        Text("Add Songs").foregroundStyle(Color.appAccent)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 12))
             }
-            .buttonStyle(.plain)
-            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 12))
 
             if loading {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40).listRowSeparator(.hidden)
@@ -101,12 +110,19 @@ struct PlaylistView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { addingSongs = true } label: { Label("Add Songs", systemImage: "plus") }
+                    if canEdit {
+                        Button { addingSongs = true } label: { Label("Add Songs", systemImage: "plus") }
+                    }
                     Button { newName = title; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+                    if isMine {
+                        Button { managingAccess = true } label: { Label("Share…", systemImage: "person.2") }
+                    }
                     ItemMenu(item: playlist)
-                    Section {
-                        Button(role: .destructive) { confirmDelete = true } label: {
-                            Label("Delete Playlist", systemImage: "trash")
+                    if isMine {
+                        Section {
+                            Button(role: .destructive) { confirmDelete = true } label: {
+                                Label("Delete Playlist", systemImage: "trash")
+                            }
                         }
                     }
                 } label: { Image(systemName: "ellipsis") }
@@ -115,6 +131,9 @@ struct PlaylistView: View {
         .sheet(isPresented: $addingSongs) {
             AddSongsSheet(playlist: playlist, alreadyIn: Set(tracks.map(\.id))) { Task { await load() } }
                 .appEnvironment()
+        }
+        .sheet(isPresented: $managingAccess) {
+            ManageAccessSheet(playlist: playlist).appEnvironment()
         }
         .confirmationDialog("Delete “\(title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) {
@@ -142,9 +161,16 @@ struct PlaylistView: View {
         } info: {
             Text(title)
                 .font(.title2.bold())
-            Text("Playlist")
-                .font(.title3)
-                .foregroundStyle(.secondary)
+            if let shared = sharedBy {
+                Label(shared.ownerName.map { "Shared by \($0)" } ?? "Shared with you",
+                      systemImage: shared.canEdit ? "pencil" : "eye")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Playlist")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
             PlayShuffleButtons(onPlay: { player.play(tracks, shuffle: false, source: title, sourceId: playlist.playbackSourceId) },
                                onShuffle: { player.play(tracks, shuffle: true, source: title, sourceId: playlist.playbackSourceId) },
                                ready: !tracks.isEmpty)
@@ -160,5 +186,101 @@ struct PlaylistView: View {
             withAnimation { tracks = Array(t.reversed()) }
         }
         loading = false
+    }
+}
+
+// MARK: - Manage access (owner only)
+
+/// Share a playlist with other people on the server, each view-only or allowed to edit. The owner
+/// stays the owner; a person it's shared with sees it in their own library (and, if they use
+/// Spotify/Deezer, it can later be mirrored there — see the sync layer).
+private struct ManageAccessSheet: View {
+    let playlist: Item
+
+    @Environment(\.dismiss) private var dismiss
+    private var community: Community { .shared }
+
+    private enum Access: Hashable { case none, view, edit }
+    /// userId → canEdit (absent = no access).
+    @State private var members: [String: Bool] = [:]
+    @State private var loading = true
+    @State private var busy: Set<String> = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if community.friends.isEmpty {
+                        Text("No one else has joined this server yet.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(community.friends) { user in
+                        row(user)
+                    }
+                } footer: {
+                    Text("You stay the owner. People you share with see this playlist in their own library. Give edit access to let them add or remove songs.")
+                }
+            }
+            .navigationTitle("Share “\(playlist.displayTitle)”")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .overlay { if loading { ProgressView() } }
+            .task {
+                await community.refreshUsers()
+                members = Dictionary(uniqueKeysWithValues:
+                    await PlaylistSharing.shared.members(of: playlist.id).map { ($0.id, $0.canEdit) })
+                loading = false
+            }
+        }
+    }
+
+    private func access(_ user: SocialUser) -> Access {
+        guard let canEdit = members[user.id] else { return .none }
+        return canEdit ? .edit : .view
+    }
+
+    private func row(_ user: SocialUser) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(user.name)
+                if let canEdit = members[user.id] {
+                    Text(canEdit ? "Can edit" : "Can view")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if busy.contains(user.id) {
+                ProgressView()
+            } else {
+                Picker("", selection: Binding(get: { access(user) }, set: { apply($0, to: user) })) {
+                    Text("No access").tag(Access.none)
+                    Text("Can view").tag(Access.view)
+                    Text("Can edit").tag(Access.edit)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+        }
+    }
+
+    private func apply(_ level: Access, to user: SocialUser) {
+        guard access(user) != level else { return }
+        busy.insert(user.id)
+        Task {
+            do {
+                switch level {
+                case .none:
+                    try await PlaylistSharing.shared.removeShare(playlist.id, userId: user.id)
+                    members[user.id] = nil
+                case .view, .edit:
+                    try await PlaylistSharing.shared.setShare(playlist.id, userId: user.id, canEdit: level == .edit)
+                    members[user.id] = (level == .edit)
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                ToastCenter.shared.error(error)
+            }
+            busy.remove(user.id)
+        }
     }
 }

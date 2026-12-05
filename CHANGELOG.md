@@ -3,6 +3,36 @@
 Store release notes live in [`docs/app-store/releases/`](docs/app-store/releases/).
 Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/project.yml`.
 
+## 1.3 (build 4) — Playlist sharing, web sign-up & away-from-home playback
+Playlist sharing (same server)
+- **Share a playlist with other people on the server**, each **view-only** or allowed to **edit**;
+  you stay the owner. From a playlist → ⋯ → **Share…** (iOS) or **Partager** (web). A shared
+  playlist shows **"Shared by X"**; your Playlists list keeps **yours first, friends' after**.
+  Backed by Jellyfin's native per-user playlist access; a Sonalex registry remembers who owns what.
+
+Web app
+- **Create an account from the web** (for people without the iOS app, e.g. Android): name + password
+  (+ optional Deezer/Spotify), which raises a join request the server owner approves — same flow as
+  the app.
+- **A real play queue**: a Queue panel to see what's next, jump to a track or drop upcoming ones, and
+  **shuffle now actually reorders** the upcoming songs.
+- Playlist **sharing UI** (manage access, "Shared by X" badge).
+
+Playback & connection
+- **No more re-buffering when you go back then forward**: the player now keeps the items it already
+  prepared and reuses them instead of rebuilding a song from scratch each time the queue is rebuilt
+  (AVQueuePlayer is forward-only, so every move backwards used to drop the preloaded next track).
+  Going back to a song you just heard — or returning to the one that was preloaded — is instant.
+- **Fallback address**: set a direct address (e.g. your server's IP) used automatically when the main
+  one is blocked on a network (some train / hotel Wi-Fi). Switches to it until you change network,
+  then back on its own. Settings → **Fallback Address**.
+- **Favourites & add-to-playlist now stick** even if you close the app right after (a background task
+  lets the write finish; an online song is saved by the server regardless).
+
+Fixes
+- **Artist of the Day is back**: it was silently empty (the main server process read an empty track
+  list); it now reads your real library and is biased to your favourite artists, per user.
+
 ## 1.2 (build 3) — Queue, social, playlists & playback polish
 Queue
 - **Up Next, two queues like Spotify**: songs you add by hand ("Play Next" / "Add to Queue") wait

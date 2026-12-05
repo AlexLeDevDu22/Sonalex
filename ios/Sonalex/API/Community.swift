@@ -139,6 +139,64 @@ extension Item {
     }
 }
 
+// MARK: - Playlist sharing
+
+struct ShareMember: Decodable, Identifiable, Hashable {
+    var id: String
+    var name: String?
+    var canEdit: Bool
+}
+
+struct SharedPlaylistInfo: Decodable, Hashable {
+    var owner: String?
+    var ownerName: String?
+    var canEdit: Bool
+}
+
+/// Playlist sharing between users on the same server. Jellyfin keeps the owner and the access list;
+/// Sonalex also remembers, for each playlist shared *with me*, who owns it and whether I may edit it
+/// (Jellyfin won't tell a sharee that). Lets a playlist row show "shared by X" and gate editing.
+@Observable
+final class PlaylistSharing {
+    static let shared = PlaylistSharing()
+
+    /// playlistId → info, for playlists someone else shared with me.
+    private(set) var sharedWithMe: [String: SharedPlaylistInfo] = [:]
+
+    func load() async {
+        struct R: Decodable { var shared: [String: SharedPlaylistInfo] }
+        if let r: R = try? await SonalexAPI.shared.fetch("/api/me/shared-playlists") {
+            sharedWithMe = r.shared
+        }
+    }
+
+    func reset() { sharedWithMe = [:] }
+
+    /// A playlist in my library is mine unless someone else shared it with me.
+    func isMine(_ playlistId: String) -> Bool { sharedWithMe[playlistId] == nil }
+    func sharedBy(_ playlistId: String) -> SharedPlaylistInfo? { sharedWithMe[playlistId] }
+    /// Whether I'm allowed to change this playlist (always, if it's mine).
+    func canEdit(_ playlistId: String) -> Bool { sharedWithMe[playlistId]?.canEdit ?? true }
+
+    // MARK: Owner-side management
+
+    func members(of playlistId: String) async -> [ShareMember] {
+        struct R: Decodable { var shares: [ShareMember] }
+        let r: R? = try? await SonalexAPI.shared.fetch("/api/me/playlists/\(playlistId)/shares")
+        return r?.shares ?? []
+    }
+
+    func setShare(_ playlistId: String, userId: String, canEdit: Bool) async throws {
+        _ = try await SonalexAPI.shared.send("/api/me/playlists/\(playlistId)/shares", method: "PUT",
+                                             body: ["userId": userId, "canEdit": canEdit])
+    }
+
+    func removeShare(_ playlistId: String, userId: String) async throws {
+        _ = try await SonalexAPI.shared.send("/api/me/playlists/\(playlistId)/shares/\(userId)",
+                                             method: "DELETE")
+    }
+}
+
 // MARK: - Store
 
 /// The other people on this server (when it has several users): who they are, what they listen

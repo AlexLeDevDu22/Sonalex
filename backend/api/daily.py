@@ -39,8 +39,29 @@ def _save(state: dict):
     tmp.replace(STATE)
 
 
-def _library_artists() -> dict[str, str]:
-    """normalized name → display name, for every artist of a downloaded song."""
+def _library_artists(user_headers: dict | None = None, user_id: str | None = None) -> dict[str, str]:
+    """normalized name → display name, for every artist in the user's library.
+
+    Per-user and robust: reads the user's own Jellyfin library (`/Artists`), so it works whatever
+    the process-level paths are. Falls back to the downloaded songs on disk only if that fails.
+    """
+    if user_headers and user_id:
+        try:
+            from .library import jf_request
+
+            r = jf_request("GET", "/Artists", headers=user_headers,
+                           params={"userId": user_id, "Recursive": "true", "Limit": 100000})
+            if r.ok:
+                out: dict[str, str] = {}
+                for item in r.json().get("Items", []):
+                    name = item.get("Name") or ""
+                    if name and normalize(name):
+                        out.setdefault(normalize(name), name)
+                if out:
+                    return out
+        except Exception:
+            pass
+
     import local_song
 
     out = {}
@@ -53,11 +74,17 @@ def _library_artists() -> dict[str, str]:
     return out
 
 
-def _recent(state: dict, key: str, today: date, days: int = 365) -> dict[str, str]:
-    """normalized name → last date it was picked (for `key`), within `days`."""
-    since = (today - timedelta(days=days)).isoformat()
+def _days(state: dict, user_id: str | None) -> dict:
+    """The per-user `date → pick` map, created on first use (anonymous → '_')."""
+    uid = user_id or "_"
+    return state.setdefault("users", {}).setdefault(uid, {}).setdefault("days", {})
+
+
+def _recent(days_map: dict, key: str, today: date, within: int = 365) -> dict[str, str]:
+    """normalized name → last date it was picked (for `key`), within `within` days."""
+    since = (today - timedelta(days=within)).isoformat()
     seen = {}
-    for day, pick in state["days"].items():
+    for day, pick in days_map.items():
         if day >= since and pick.get(key):
             seen[normalize(pick[key]["name"])] = day
     return seen
@@ -119,8 +146,8 @@ def _favorite_artists(user_headers: dict | None, user_id: str | None, library: d
         return set()
 
 
-def _pick_artist(state: dict, today: date, library: dict[str, str], prefer: set[str] | None = None) -> dict | None:
-    recent = _recent(state, "artist", today)
+def _pick_artist(days_map: dict, today: date, library: dict[str, str], prefer: set[str] | None = None) -> dict | None:
+    recent = _recent(days_map, "artist", today)
     fresh = [k for k in library if k not in recent]
     rng = random.Random(today.isoformat())
     # Favourite artists first (what Alex actually loves), then the rest of the library, then — if every
@@ -142,8 +169,8 @@ def _pick_artist(state: dict, today: date, library: dict[str, str], prefer: set[
     return None
 
 
-def _pick_discover(state: dict, today: date, seed: dict, library: dict[str, str]) -> dict | None:
-    recent = _recent(state, "discover", today)
+def _pick_discover(days_map: dict, today: date, seed: dict, library: dict[str, str]) -> dict | None:
+    recent = _recent(days_map, "discover", today)
     known = set(library) | {normalize(seed["name"])}
     names = [n for n in _similar_names(seed["name"]) if normalize(n) not in known]
     fresh = [n for n in names if normalize(n) not in recent] or names
@@ -161,21 +188,24 @@ def today_picks(user_id: str | None = None, user_headers: dict | None = None) ->
     today = date.today()
     with _lock:
         state = _load()
-        pick = state["days"].get(today.isoformat())
+        days_map = _days(state, user_id)
+        pick = days_map.get(today.isoformat())
         if pick and pick.get("artist") and pick.get("discover"):
             return {"date": today.isoformat(), **pick}
-        library = _library_artists()
+        library = _library_artists(user_headers, user_id)
         favorites = _favorite_artists(user_headers, user_id, library)
         pick = pick or {}
         if not pick.get("artist"):
-            pick["artist"] = _pick_artist(state, today, library, prefer=favorites)
+            pick["artist"] = _pick_artist(days_map, today, library, prefer=favorites)
         if pick.get("artist") and not pick.get("discover"):
-            pick["discover"] = _pick_discover(state, today, pick["artist"], library)
+            pick["discover"] = _pick_discover(days_map, today, pick["artist"], library)
             pick["because"] = pick["artist"]["name"]
         if pick.get("artist"):
-            state["days"][today.isoformat()] = pick
-            # Keep two years of history.
+            days_map[today.isoformat()] = pick
+            # Keep two years of history (per user).
             cutoff = (today - timedelta(days=730)).isoformat()
-            state["days"] = {d: p for d, p in state["days"].items() if d >= cutoff}
+            stale = [d for d in days_map if d < cutoff]
+            for d in stale:
+                del days_map[d]
             _save(state)
         return {"date": today.isoformat(), **pick}

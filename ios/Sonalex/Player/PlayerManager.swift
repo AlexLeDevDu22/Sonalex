@@ -396,6 +396,12 @@ final class PlayerManager {
     private let player = AVQueuePlayer()
     @ObservationIgnored private var originalOrder: [QueueEntry]?
     @ObservationIgnored private var loadedItem: TrackItem?
+    /// Items we've already built and buffered, by queue-entry id. AVQueuePlayer is forward-only, so
+    /// every move backwards (and every reload) empties it and we rebuild — but we reuse the item we
+    /// already prepared for a track instead of making a fresh one, so coming back to a song we just
+    /// heard (or that was preloaded) doesn't re-buffer it. Bounded to a window around the current
+    /// track; items that played to their end are dropped (an ended AVPlayerItem can't be replayed).
+    @ObservationIgnored private var prepared: [UUID: TrackItem] = [:]
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var ignoreTicksUntil = Date.distantPast
     @ObservationIgnored private var lastProgressReport = Date.distantPast
@@ -806,6 +812,7 @@ final class PlayerManager {
         if new == .offline {
             guard !localOnlyMode else { return }
             localOnlyMode = true
+            prepared.removeAll()  // stalled streams: rebuild from local files / fresh streams
             let curDownloaded = currentEntry.map { isPlayableOffline($0.track) } ?? false
             let wasPlaying = isPlaying, t = currentTime
             if mixEngine.active { mixEngine.stop(); mixProgress = nil; mixOutgoing = nil }
@@ -832,6 +839,7 @@ final class PlayerManager {
             keepOnlyLocalSongs()
         } else if old == .offline {
             localOnlyMode = false
+            prepared.removeAll()  // back online: rebuild so streamed versions are used again
             restoreFullQueue()
             if let (wasPlaying, t) = pausedForOffline {
                 pausedForOffline = nil
@@ -879,7 +887,11 @@ final class PlayerManager {
     /// (favorites, playlists…), without interrupting playback.
     func replaceTrack(key: String, with item: Item) {
         func swap(_ entries: [QueueEntry]) -> [QueueEntry] {
-            entries.map { $0.track.externalKey == key ? QueueEntry(id: $0.id, track: item, manual: $0.manual) : $0 }
+            entries.map {
+                guard $0.track.externalKey == key else { return $0 }
+                prepared.removeValue(forKey: $0.id)  // the online item no longer matches the saved track
+                return QueueEntry(id: $0.id, track: item, manual: $0.manual)
+            }
         }
         queue = swap(queue)
         originalOrder = originalOrder.map(swap)
@@ -1127,6 +1139,7 @@ final class PlayerManager {
 
     func reset() {
         stopLocalAudio()
+        prepared.removeAll()
         isBuffering = false
         mixProgress = nil
         mixOutgoing = nil
@@ -1168,6 +1181,25 @@ final class PlayerManager {
         }
         AmbilightTap.attachIfEnabled(item)
         return item
+    }
+
+    /// A ready-to-play item for `entry`, reusing the one we already built for it when we have it
+    /// (so a move back/forward doesn't rebuild and re-buffer a track we just prepared).
+    private func buildItem(for entry: QueueEntry) -> TrackItem? {
+        if let cached = prepared[entry.id] { return cached }
+        guard let item = makeItem(for: entry) else { return nil }
+        prepared[entry.id] = item
+        return item
+    }
+
+    /// Keep only the items near the current track (plus whatever is playing); drop the rest so the
+    /// buffered-items cache stays small.
+    private func pruneprepared() {
+        guard !prepared.isEmpty, !queue.isEmpty else { return }
+        var keep = Set<UUID>()
+        for i in (index - 1)...(index + 2) where queue.indices.contains(i) { keep.insert(queue[i].id) }
+        if let loaded = loadedItem { keep.insert(loaded.entryId) }
+        for id in Array(prepared.keys) where !keep.contains(id) { prepared.removeValue(forKey: id) }
     }
 
     /// Items currently loaded in AVQueuePlayer (current + preloaded next).
@@ -1229,14 +1261,16 @@ final class PlayerManager {
             queueDidChange()
             return
         }
-        guard let entry = currentEntry, let item = makeItem(for: entry) else {
+        let reused = currentEntry.flatMap { prepared[$0.id] } != nil
+        guard let entry = currentEntry, let item = buildItem(for: entry) else {
             isPlaying = false
             return
         }
         loadedItem = item
         player.insert(item, after: nil)
         observeStatus(of: item)
-        pendingSeek = time > 0.5 ? time : nil
+        // Fresh items start at 0; a reused one may sit elsewhere, so seek it to `time`.
+        pendingSeek = (time > 0.5 || (reused && abs(item.currentTime().seconds - time) > 0.5)) ? time : nil
         currentTime = time
         duration = entry.track.duration
         refreshNextItem()
@@ -1284,12 +1318,22 @@ final class PlayerManager {
             return
         }
         for extra in items.dropFirst() { player.remove(extra) }
-        if let wanted, let item = makeItem(for: wanted), player.canInsert(item, after: head) {
-            player.insert(item, after: head)
-            nextStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-                Task { @MainActor in self?.itemStatusChanged(item) }
+        if let wanted {
+            // Repeat-one loops the current entry: AVQueuePlayer needs a *distinct* copy, not the
+            // instance that's playing (which is already in the player) — so build a fresh one there.
+            let item = wanted.id == loadedItem?.entryId ? makeItem(for: wanted) : buildItem(for: wanted)
+            if let item, player.canInsert(item, after: head) {
+                // A reused item (e.g. a track we just left) may be mid-way: the next song starts at 0.
+                if item.currentTime().seconds > 0.5 {
+                    item.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+                }
+                player.insert(item, after: head)
+                nextStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                    Task { @MainActor in self?.itemStatusChanged(item) }
+                }
             }
         }
+        pruneprepared()
     }
 
     /// After any queue / track change: let the Pi prepare the next online songs, and top the
@@ -1407,7 +1451,11 @@ final class PlayerManager {
         guard item !== loadedItem else { return }
 
         // AVQueuePlayer advanced on its own (track finished or `next()`).
-        if !userAdvanced, let finished = current { OfflineStore.shared.listenedToEnd(finished) }
+        if !userAdvanced {
+            if let finished = current { OfflineStore.shared.listenedToEnd(finished) }
+            // Played to its end: an ended AVPlayerItem can't be replayed, so don't keep it for reuse.
+            if let old = loadedItem { prepared.removeValue(forKey: old.entryId) }
+        }
         userAdvanced = false
         PlayerDiagnostics.log("advanced", ["to": item.trackId, "items": player.items().count])
         reportStoppedIfNeeded(finished: true)

@@ -49,6 +49,9 @@ final class JellyfinClient {
     private var inflight: [String: Task<Data, Error>] = [:]
 
     private var session: Session? { SessionStore.shared.session }
+    /// The base URL to use right now — the configured server, or the fallback address when the main
+    /// one is unreachable on this network (see SessionStore.activeServer).
+    private var activeBase: String? { SessionStore.shared.activeServer ?? session?.server }
 
     func invalidateCache() { cache.removeAll() }
 
@@ -61,8 +64,8 @@ final class JellyfinClient {
     }
 
     private func makeURL(_ path: String, _ query: [String: String]) throws -> URL {
-        guard let s = session else { throw APIError.notLoggedIn }
-        guard var c = URLComponents(string: s.server + path) else { throw APIError.badURL }
+        guard let base = activeBase else { throw APIError.notLoggedIn }
+        guard var c = URLComponents(string: base + path) else { throw APIError.badURL }
         if !query.isEmpty {
             c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
@@ -226,7 +229,7 @@ final class JellyfinClient {
         guard let s = session else { return nil }
         let want = Int(points * 3)
         let px = Self.sizes.first { $0 >= want } ?? Self.sizes.last!
-        var c = URLComponents(string: "\(s.server)/Items/\(id)/Images/\(type)")
+        var c = URLComponents(string: "\(activeBase ?? s.server)/Items/\(id)/Images/\(type)")
         var q = [URLQueryItem(name: "fillWidth", value: "\(px)"),
                  URLQueryItem(name: "fillHeight", value: "\(px)"),
                  URLQueryItem(name: "quality", value: "90")]
@@ -256,7 +259,7 @@ final class JellyfinClient {
 
     func streamURL(for item: Item, playSessionId: String) -> URL? {
         guard let s = session else { return nil }
-        var c = URLComponents(string: "\(s.server)/Audio/\(item.id)/universal")
+        var c = URLComponents(string: "\(activeBase ?? s.server)/Audio/\(item.id)/universal")
         c?.queryItems = [
             URLQueryItem(name: "UserId", value: s.userId),
             URLQueryItem(name: "DeviceId", value: SessionStore.deviceId),
@@ -274,14 +277,14 @@ final class JellyfinClient {
 
     /// The song's own file (direct, no transcoding): recorded while it plays (CachingLoader).
     func fileURL(for item: Item) -> URL? {
-        guard let s = session, var c = URLComponents(string: "\(s.server)/Audio/\(item.id)/stream") else { return nil }
+        guard let s = session, var c = URLComponents(string: "\(activeBase ?? s.server)/Audio/\(item.id)/stream") else { return nil }
         c.queryItems = [URLQueryItem(name: "static", value: "true"), URLQueryItem(name: "ApiKey", value: s.token)]
         return c.url
     }
 
     /// Compact copy for downloads of heavy files: AAC 160 kbit/s.
     func compactFileURL(for item: Item) -> URL? {
-        guard let s = session, var c = URLComponents(string: "\(s.server)/Audio/\(item.id)/stream.m4a") else { return nil }
+        guard let s = session, var c = URLComponents(string: "\(activeBase ?? s.server)/Audio/\(item.id)/stream.m4a") else { return nil }
         c.queryItems = [URLQueryItem(name: "audioCodec", value: "aac"), URLQueryItem(name: "audioBitRate", value: "160000"),
                         URLQueryItem(name: "audioChannels", value: "2"), URLQueryItem(name: "ApiKey", value: s.token)]
         return c.url

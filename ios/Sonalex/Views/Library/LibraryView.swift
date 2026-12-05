@@ -95,13 +95,16 @@ struct PlaylistsView: View {
                     Text("New Playlist…").foregroundStyle(Color.appAccent)
                 }
             }
-            ForEach(RecentSources.shared.sorted(playlists)) { pl in
+            ForEach(organized) { pl in
                 NavigationLink(value: Route.playlist(pl)) {
-                    CollectionRow(item: pl, subtitle: pl.childCount.map(Format.songCount))
+                    CollectionRow(item: pl, subtitle: subtitle(pl))
                 }
                 .contextMenu { ItemMenu(item: pl) }
                 .swipeActions {
-                    Button(role: .destructive) { toDelete = pl } label: { Label("Delete", systemImage: "trash") }
+                    // Only the owner can delete; a shared playlist is just removed from your view.
+                    if PlaylistSharing.shared.isMine(pl.id) {
+                        Button(role: .destructive) { toDelete = pl } label: { Label("Delete", systemImage: "trash") }
+                    }
                 }
             }
         }
@@ -118,6 +121,20 @@ struct PlaylistsView: View {
             get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) { delete() }
         }
+    }
+
+    /// Yours first (most recently played on top), then the ones friends shared with you.
+    private var organized: [Item] {
+        let sorted = RecentSources.shared.sorted(playlists)
+        return sorted.filter { PlaylistSharing.shared.isMine($0.id) }
+             + sorted.filter { !PlaylistSharing.shared.isMine($0.id) }
+    }
+
+    private func subtitle(_ pl: Item) -> String? {
+        if let info = PlaylistSharing.shared.sharedBy(pl.id) {
+            return info.ownerName.map { "Shared by \($0)" } ?? "Shared with you"
+        }
+        return pl.childCount.map(Format.songCount)
     }
 
     private func load() async {

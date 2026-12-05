@@ -173,7 +173,8 @@ final class ServerFeatures {
 
     /// Asks the server (at login, at launch). A network failure keeps what was known.
     func refresh() async {
-        guard let s = SessionStore.shared.session, let url = URL(string: s.server + "/sonalex/api/health") else { return }
+        guard let base = SessionStore.shared.activeServer ?? SessionStore.shared.session?.server,
+              let url = URL(string: base + "/sonalex/api/health") else { return }
         let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         guard let (data, response) = try? await URLSession.shared.data(for: req) else { return }
         let health = (response as? HTTPURLResponse)?.statusCode == 200
@@ -206,7 +207,7 @@ final class SonalexAPI {
     private var artistTracksCache: [String: [OnlineTrack]] = [:]
 
     private var session: Session? { SessionStore.shared.session }
-    private var base: String? { session.map { $0.server + "/sonalex" } }
+    private var base: String? { (SessionStore.shared.activeServer ?? session?.server).map { $0 + "/sonalex" } }
 
     enum Failure: LocalizedError {
         case server(String)

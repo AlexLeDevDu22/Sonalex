@@ -52,6 +52,8 @@ final class Connectivity {
         offlineGrace?.cancel()
         offlineGrace = nil
         if ok {
+            // New network: start again from the configured server (the block may be gone now).
+            SessionStore.shared.resetActiveServer()
             Task { await probe() }
         } else {
             // A path drop is very often a brief hand-off (Wi-Fi ⇄ cellular, a tunnel, a lift): do
@@ -76,13 +78,24 @@ final class Connectivity {
 
     private func runProbe() async {
         guard pathOK else { set(.offline); return }
-        guard let server = SessionStore.shared.session?.server, let url = URL(string: server + "/System/Ping") else { return }
+        guard let base = SessionStore.shared.activeServer, let url = URL(string: base + "/System/Ping") else { return }
         // Three chances before calling it offline: a slow or hairpinned link drops the odd request,
         // and treating that as "offline" is what makes playback jump around. Being slow to declare
         // offline is fine — a real loss of network is caught by the path monitor instead.
         var took = await ping(url)
         if took == nil { took = await ping(url) }
         if took == nil { took = await ping(url) }
+        // Main address unreachable though the network is up (e.g. a train Wi-Fi that blocks the
+        // domain): try the saved fallback address and keep using it if it answers.
+        if took == nil, let alt = SessionStore.shared.session?.altServer, !alt.isEmpty,
+           SessionStore.shared.activeServer != alt, let altURL = URL(string: alt + "/System/Ping") {
+            var t = await ping(altURL)
+            if t == nil { t = await ping(altURL) }
+            if let t {
+                SessionStore.shared.switchTo(alt)
+                took = t
+            }
+        }
         lastProbe = Date()
         results = Array((results + [took]).suffix(3))
         guard let took else { set(.offline); return }

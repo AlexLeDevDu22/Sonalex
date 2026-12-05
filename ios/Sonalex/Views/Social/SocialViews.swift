@@ -478,6 +478,7 @@ struct MusicServiceView: View {
     @State private var working = false
     @State private var visible = true
     @State private var onlyLiked = true
+    @State private var altServer = ""
 
     var body: some View {
         NavigationStack {
@@ -539,6 +540,19 @@ struct MusicServiceView: View {
                 } footer: {
                     Text("Friends on this server see your profile, what you listen to and your favorites.")
                 }
+                Section {
+                    TextField("http://123.45.67.89:8096", text: $altServer)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit { SessionStore.shared.setAltServer(altServer) }
+                    Button("Save Fallback Address") { SessionStore.shared.setAltServer(altServer) }
+                        .disabled(altServer == (SessionStore.shared.session?.altServer ?? ""))
+                } header: {
+                    Text("Fallback Address")
+                } footer: {
+                    Text("Used automatically when the main address can't be reached on a network that blocks it (some train or hotel Wi-Fi). Enter a direct address that still works there — usually your server's IP, e.g. http://123.45.67.89:8096. The app switches to it until you change network, then goes back on its own.")
+                }
             }
             .disabled(working)
             .navigationTitle("Music Service")
@@ -548,6 +562,7 @@ struct MusicServiceView: View {
                 await community.refreshMe()
                 visible = community.me?.visible ?? true
                 onlyLiked = community.me?.onlyLiked ?? true
+                altServer = SessionStore.shared.session?.altServer ?? ""
             }
         }
     }

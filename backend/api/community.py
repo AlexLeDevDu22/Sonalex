@@ -9,6 +9,7 @@ admin's side (requests, users, the server's state). See accounts.py and social.p
     /admin            the admin's web page
 """
 
+import json
 import os
 import shutil
 import threading
@@ -264,6 +265,135 @@ def me_playlist_name(body: PlaylistNameBody, a: Auth = Depends(auth)):
 def me_playlist_names(a: Auth = Depends(auth)):
     """The user's personal playlist name overrides: {playlistId: name}."""
     return {"playlistNames": _me(a).get("playlistNames") or {}}
+
+
+# --- Playlist sharing (same server) ----------------------------------------
+# Jellyfin shares a playlist with specific users, each view-only or allowed to edit, the owner
+# unchanged. Every call speaks as the requester (a.headers): Jellyfin only lets the OWNER manage
+# the shares, so that *is* the access control — a friend can't touch a playlist that isn't theirs.
+#
+# Jellyfin's API won't tell a *sharee* who owns a playlist (only the owner may read its user list),
+# so Sonalex keeps a light registry of every share it makes: playlistId → owner + the users it's
+# shared with. It lets the apps badge "shared by X", know their edit right, and (later) mirror the
+# playlist onto a friend's real Spotify / Deezer. All sharing goes through the app, so it stays true.
+
+_shares_lock = threading.Lock()
+_SHARES_PATH = DATA_DIR / "playlist_shares.json"
+
+
+def _shares_load() -> dict:
+    try:
+        return json.loads(_SHARES_PATH.read_text(encoding="utf8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _shares_save(data: dict):
+    tmp = _SHARES_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf8")
+    tmp.replace(_SHARES_PATH)
+
+
+def _shares_record(playlist_id: str, owner_id: str, owner_name: str | None, name: str | None,
+                   user_id: str, can_edit: bool | None):
+    """Add/update (can_edit set) or drop (can_edit None) a share in the registry."""
+    with _shares_lock:
+        reg = _shares_load()
+        entry = reg.get(playlist_id) or {"owner": owner_id, "ownerName": owner_name, "name": name, "users": {}}
+        entry["owner"] = owner_id
+        if owner_name:
+            entry["ownerName"] = owner_name
+        if name:
+            entry["name"] = name
+        users = entry.setdefault("users", {})
+        if can_edit is None:
+            users.pop(user_id, None)
+        else:
+            users[user_id] = {"canEdit": bool(can_edit)}
+        if users:
+            reg[playlist_id] = entry
+        else:
+            reg.pop(playlist_id, None)
+        _shares_save(reg)
+
+
+class ShareBody(BaseModel):
+    userId: str
+    canEdit: bool = False
+
+
+def _share_name(uid: str) -> str | None:
+    account = accounts.user((uid or "").replace("-", "").lower())
+    return account["name"] if account else None
+
+
+def _playlist_name(playlist_id: str, headers: dict, user_id: str) -> str | None:
+    from .library import jf_request
+
+    r = jf_request("GET", f"/Items/{playlist_id}", headers=headers, params={"userId": user_id})
+    return r.json().get("Name") if r.ok else None
+
+
+@router.get("/api/me/playlists/{playlist_id}/shares")
+def playlist_shares(playlist_id: str, a: Auth = Depends(auth)):
+    """Who this playlist is shared with: [{id, name, canEdit}]. Owner only (Jellyfin enforces it)."""
+    from .library import jf_request
+
+    r = jf_request("GET", f"/Playlists/{playlist_id}/Users", headers=a.headers)
+    if r.status_code in (400, 401, 403):
+        raise HTTPException(403, "Only the playlist's owner can manage who it's shared with")
+    r.raise_for_status()
+    out = []
+    for u in r.json() or []:
+        uid = (u.get("UserId") or "").replace("-", "").lower()
+        out.append({"id": uid, "name": _share_name(uid), "canEdit": bool(u.get("CanEdit"))})
+    return {"shares": out}
+
+
+@router.put("/api/me/playlists/{playlist_id}/shares", status_code=204)
+def set_playlist_share(playlist_id: str, body: ShareBody, a: Auth = Depends(auth)):
+    """Share with a user (or change their edit permission)."""
+    from .library import jf_request
+
+    uid = body.userId.replace("-", "").lower()
+    if uid == a.user_id:
+        raise HTTPException(400, "You already own this playlist")
+    r = jf_request("POST", f"/Playlists/{playlist_id}/Users/{uid}", headers=a.headers,
+                   json={"CanEdit": bool(body.canEdit)})
+    if r.status_code in (400, 401, 403):
+        raise HTTPException(403, "Only the playlist's owner can share it")
+    r.raise_for_status()
+    _shares_record(playlist_id, a.user_id, _share_name(a.user_id),
+                   _playlist_name(playlist_id, a.headers, a.user_id), uid, bool(body.canEdit))
+
+
+@router.delete("/api/me/playlists/{playlist_id}/shares/{user_id}", status_code=204)
+def remove_playlist_share(playlist_id: str, user_id: str, a: Auth = Depends(auth)):
+    """Stop sharing with a user."""
+    from .library import jf_request
+
+    uid = user_id.replace("-", "").lower()
+    r = jf_request("DELETE", f"/Playlists/{playlist_id}/Users/{uid}", headers=a.headers)
+    if r.status_code in (400, 401, 403):
+        raise HTTPException(403, "Only the playlist's owner can change its sharing")
+    r.raise_for_status()
+    _shares_record(playlist_id, a.user_id, None, None, uid, None)
+
+
+@router.get("/api/me/shared-playlists")
+def shared_with_me(a: Auth = Depends(auth)):
+    """Playlists other users shared with me: {playlistId: {owner, ownerName, canEdit}}.
+    Lets the apps badge 'shared by X' and know whether I may edit (Jellyfin won't tell a sharee
+    who the owner is, so this comes from Sonalex's share registry)."""
+    with _shares_lock:
+        reg = _shares_load()
+    out = {}
+    for pid, entry in reg.items():
+        share = (entry.get("users") or {}).get(a.user_id)
+        if share and entry.get("owner") != a.user_id:
+            out[pid] = {"owner": entry.get("owner"), "ownerName": entry.get("ownerName"),
+                        "canEdit": bool(share.get("canEdit"))}
+    return {"shared": out}
 
 
 @router.post("/api/me/sync", status_code=202)

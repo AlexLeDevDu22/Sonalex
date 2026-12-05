@@ -263,12 +263,12 @@ struct AddToPlaylistSheet: View {
             saveOnline(key, into: playlist)
             return
         }
-        Task {
+        dismiss()
+        withBackgroundWrite("addToPlaylist") {
             do {
                 let ids = try await JellyfinClient.shared.tracks(for: item).map(\.id)
                 try await JellyfinClient.shared.addToPlaylist(playlist.id, ids: ids)
                 ToastCenter.shared.show("Added to “\(playlist.title)”", systemImage: "text.badge.checkmark")
-                dismiss()
             } catch {
                 ToastCenter.shared.error(error)
             }
@@ -279,7 +279,7 @@ struct AddToPlaylistSheet: View {
     private func saveOnline(_ key: String, into playlist: Item) {
         ToastCenter.shared.show("Adding to “\(playlist.title)”…", systemImage: "arrow.down.circle")
         dismiss()
-        Task {
+        withBackgroundWrite("saveOnlineToPlaylist") {
             do {
                 let saved = try await SonalexAPI.shared.save(key, favorite: false, playlistId: playlist.id)
                 PlayerManager.shared.replaceTrack(key: key, with: saved)

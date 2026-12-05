@@ -227,7 +227,7 @@ final class ConnectManager {
         while !Task.isCancelled {
             // No Sonalex server next to this Jellyfin: no Connect (checked again now and then).
             guard ServerFeatures.shared.companion, let s = SessionStore.shared.session,
-                  var c = URLComponents(string: s.server + "/sonalex/api/connect") else {
+                  var c = URLComponents(string: (SessionStore.shared.activeServer ?? s.server) + "/sonalex/api/connect") else {
                 try? await Task.sleep(for: .seconds(3))
                 continue
             }
