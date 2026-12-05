@@ -164,14 +164,14 @@ final class FavoritesStore {
         withBackgroundWrite("saveOnline") {
             do {
                 let saved = try await SonalexAPI.shared.save(key, favorite: true)
-                overrides[saved.id] = true
+                self.overrides[saved.id] = true
                 ListenLater.shared.remove(saved.id)
                 ConnectManager.shared.sendFavorite(ids: [saved.id, item.id], value: true)
                 PlayerManager.shared.replaceTrack(key: key, with: saved)
                 PlayerManager.shared.syncRemoteCommandState()
                 ToastCenter.shared.show("Added to Favorites", systemImage: "star.fill")
             } catch {
-                overrides[item.id] = nil
+                self.overrides[item.id] = nil
                 ToastCenter.shared.error(error)
             }
         }
@@ -215,7 +215,7 @@ final class ListenLater {
                     ToastCenter.shared.show("Already in your favorites", systemImage: "star.fill")
                     return
                 }
-                guard let id = await playlistId() else { return }
+                guard let id = await self.playlistId() else { return }
                 try await JellyfinClient.shared.addToPlaylist(id, ids: ids)
                 ToastCenter.shared.show("Added to Listen Later", systemImage: "clock")
             } catch {
