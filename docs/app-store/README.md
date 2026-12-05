@@ -189,6 +189,24 @@ during a Mix · lyrics · library · downloads · Connect.
 The icon and banners are made again with `tools/make_icon.py` and
 `tools/make_store_images.py banners`.
 
+### What's in the folder now (November 20, 2026)
+
+Taken on a local demo Jellyfin with a made-up library (no copyrighted music or artwork):
+`tools/make_demo_library.py <dir>` writes 10 fictional albums (generated covers, chords, one song
+with synced lyrics), `tools/seed_demo_server.py <url> <user> <password>` sets up a fresh Jellyfin
+on it (wizard, library, play history, favorites, 2 playlists). The same pair can serve the review
+server.
+
+| What | Files |
+|---|---|
+| iPhone 6.3" screenshots (1206 × 2622), 8 | `screenshots/iphone/` (raw: `raw/iphone/`) |
+| iPad 13" screenshots (2064 × 2752), 4 | `screenshots/ipad/` (raw: `raw/ipad/`) |
+| Header / Search Result artwork (3840 × 2560 and 5244 × 2950) | `promo/` (`make_store_images.py promo`) |
+| Mac screenshots (2880 × 1800), 5 | `screenshots/mac/` (raw: `raw/mac/`) |
+| App previews: iPhone 886 × 1920 (23 s), iPad 1200 × 1600 (17 s), Mac 1920 × 1080 (25 s) | `previews/` (screen recordings, silent stereo track) |
+
+No Mix or Connect screen yet: they need the Sonalex server running next to the demo Jellyfin.
+
 ## What Apple may object to
 
 - **The look**: SwiftUI, SF Symbols and Apple's components are normal and encouraged. The icon is

@@ -3,3 +3,46 @@ xcuserdata/
 DerivedData/
 build/
 .DS_Store
+
+# Xcode - fichiers temporaires
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+*.hmap
+
+# Xcode - données locales
+*.xcscmblueprint
+*.xccheckout
+
+# Swift Package Manager
+.build/
+Packages/
+
+# CocoaPods (à adapter selon le projet)
+# Pods/
+
+# Fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/
+fastlane/test_output/
+
+# Secrets et configurations privées
+.env
+.env.*
+!.env.example
+Secrets/
+*.p8
+*.p12
+*.mobileprovision
+
+# Clés privées
+*.pem
+*.key
+*.privatekey
+
+# Archives et exports
+*.xcarchive
+*.ipa
+*.dSYM.zip
+

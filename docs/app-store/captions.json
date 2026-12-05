@@ -5,24 +5,32 @@
       "A player made for your library"
     ],
     [
-      "DJ transitions",
-      "Mix blends your songs on the beat"
+      "A real player",
+      "In the colors of the artwork"
     ],
     [
       "Live lyrics",
       "Synced, line by line"
     ],
     [
+      "Your favorites, first",
+      "Most played, playlists, artists"
+    ],
+    [
+      "Every album, beautifully",
+      "Play, shuffle, download"
+    ],
+    [
       "Your library, organized",
-      "Albums, artists, playlists, favorites"
+      "Albums, artists, songs, genres"
     ],
     [
-      "Even offline",
-      "Download your songs to your device"
+      "Every artist",
+      "Top songs and albums in one tap"
     ],
     [
-      "From one device to another",
-      "Start on your Mac, keep going on your iPhone"
+      "Find anything",
+      "Instant search and genres"
     ]
   ],
   "ipad": [
@@ -35,22 +43,34 @@
       "Synced, line by line"
     ],
     [
-      "DJ transitions",
-      "Mix blends your songs on the beat"
+      "Your library, organized",
+      "Albums, artists, playlists, favorites"
+    ],
+    [
+      "Every album, beautifully",
+      "Play, shuffle, download"
     ]
   ],
   "mac": [
     [
       "Sonalex on the Mac",
-      "Sidebar, keyboard shortcuts, menu bar controls"
+      "All your Jellyfin music, in a real Mac app"
     ],
     [
-      "Big, live lyrics",
+      "Live lyrics, side by side",
       "Synced, line by line"
     ],
     [
-      "DJ transitions",
-      "Mix blends your songs on the beat"
+      "Your library, organized",
+      "Albums, artists, playlists, favorites"
+    ],
+    [
+      "Your playlists",
+      "Create, edit, play"
+    ],
+    [
+      "Big, live lyrics",
+      "A full-screen player made for music"
     ]
   ]
 }

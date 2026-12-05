@@ -147,5 +147,61 @@ def banners():
         print(f"→ {out.relative_to(STORE)} ({w}×{h})")
 
 
+def phone(raw: Path, height: int) -> Image.Image:
+    """A raw iPhone screenshot as a rounded phone, at the given height."""
+    shot = Image.open(raw).convert("RGB")
+    w = round(shot.width * height / shot.height)
+    return rounded(shot.resize((w, height), Image.LANCZOS), int(w * 0.13))
+
+
+def paste_shadowed(canvas: Image.Image, img: Image.Image, x: int, y: int):
+    shadow = Image.new("L", canvas.size, 0)
+    shadow.paste(img.getchannel("A").point(lambda a: int(a * 0.6)), (x, y + img.height // 40))
+    canvas.paste((10, 4, 30), (0, 0), shadow.filter(ImageFilter.GaussianBlur(img.height // 30)))
+    canvas.paste(img, (x, y), img)
+
+
+def promo():
+    """Header and Search Result artwork (App Store Connect), from the raw iPhone screenshots."""
+    raws = {p.stem: p for p in (STORE / "raw" / "iphone").glob("*.png")}
+    icon = Image.open(ICON).convert("RGB")
+    for (w, h) in [(3840, 2560), (5244, 2950)]:
+        # Header: name and promise on the left, the app on the right.
+        canvas = background(w, h)
+        draw = ImageDraw.Draw(canvas)
+        side = int(h * 0.2)
+        logo = rounded(icon.resize((side, side), Image.LANCZOS), int(side * 0.225))
+        x0 = int(w * 0.07)
+        canvas.paste(logo, (x0, int(h * 0.2)), logo)
+        draw.text((x0, int(h * 0.55)), "Sonalex", font=font(int(h * 0.12)), fill="white", anchor="ls")
+        y = int(h * 0.6)
+        for line in ("The music player", "for your Jellyfin server."):
+            draw.text((x0, y), line, font=font(int(h * 0.05), False), fill="white", anchor="lt")
+            y += int(h * 0.065)
+        draw.text((x0, y + int(h * 0.03)), "Free · Open source · No account", font=font(int(h * 0.032)),
+                  fill=(230, 220, 255), anchor="lt")
+        ph = int(h * 0.84)
+        pw = round(ph * 1206 / 2622)
+        right = w - int(w * 0.05)
+        for stem, x, y in [("01-home", right - int(pw * 2.1), int(h * 0.12)), ("03-lyrics", right - pw, int(h * 0.06))]:
+            paste_shadowed(canvas, phone(raws[stem], ph), x, y)
+        out = STORE / "promo" / f"header-{w}x{h}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        canvas.save(out, optimize=True)
+        print(f"→ {out.relative_to(STORE)}")
+
+        # Search Result: the app itself, three screens fanned out, no text to collide with the store's.
+        canvas = background(w, h)
+        ph = int(h * 0.84)
+        for stem, cx, dy, angle in [("06-albums", 0.3, 0.13, 6), ("01-home", 0.7, 0.13, -6), ("02-player", 0.5, 0.08, 0)]:
+            p = phone(raws[stem], ph)
+            if angle:
+                p = p.rotate(angle, resample=Image.BICUBIC, expand=True)
+            paste_shadowed(canvas, p, int(w * cx - p.width / 2), int(h * dy))
+        out = STORE / "promo" / f"search-result-{w}x{h}.png"
+        canvas.save(out, optimize=True)
+        print(f"→ {out.relative_to(STORE)}")
+
+
 if __name__ == "__main__":
-    {"screenshots": screenshots, "banners": banners}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"screenshots": screenshots, "banners": banners, "promo": promo}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
