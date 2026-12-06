@@ -9,6 +9,8 @@ Playlist sharing (same server)
   you stay the owner. From a playlist → ⋯ → **Share…** (iOS) or **Partager** (web). A shared
   playlist shows **"Shared by X"**; your Playlists list keeps **yours first, friends' after**.
   Backed by Jellyfin's native per-user playlist access; a Sonalex registry remembers who owns what.
+- **Upload your own playlist cover** (owner or an editor): playlist → ⋯ → **Change Cover…** (iOS)
+  or **Cover** (web). It's squared and re-encoded server-side, and a sync never overwrites it.
 
 Web app
 - **Create an account from the web** (for people without the iOS app, e.g. Android): name + password
