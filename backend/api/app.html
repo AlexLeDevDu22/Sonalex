@@ -772,6 +772,8 @@ async function viewDetail(view, kind, id) {
     : { album: "Album", artist: "Artiste" }[kind];
   // My own playlist → I can manage who it's shared with.
   const canShare = kind === "playlist" && !shared;
+  // My own playlist, or one shared with me to edit → I can set a custom cover.
+  const canCover = kind === "playlist" && (!shared || shared.canEdit);
   view.innerHTML = `<div class="page">
     <div class="dhead ${kind === "artist" ? "round" : ""}">
       ${coverBig(head)}
@@ -779,12 +781,48 @@ async function viewDetail(view, kind, id) {
         <div class="sub">${esc(head.artistLine || "")}${head.year ? " · " + head.year : ""} · ${songs.length} titres</div>
         <div class="actions"><button class="btn primary" id="playall">${ICON.play} Lecture</button>
           <button class="btn" id="shufall">${ICON.shuffle} Aléatoire</button>
+          ${canCover ? `<button class="btn" id="coverbtn">${ICON.plus} Cover</button>
+            <input type="file" id="coverfile" accept="image/jpeg,image/png,image/webp" style="display:none">` : ""}
           ${canShare ? `<button class="btn" id="sharebtn">${ICON.users || ICON.device} Partager</button>` : ""}</div></div>
     </div><div class="rows" id="detrows"></div></div>`;
   fillRows(view.querySelector("#detrows"), songs, kind !== "artist");
   view.querySelector("#playall").onclick = () => player.playList(songs, 0, { name: head.name });
   view.querySelector("#shufall").onclick = () => player.playList(shuffle(songs.slice()), 0, { name: head.name, shuffled: true });
   view.querySelector("#sharebtn")?.addEventListener("click", () => openShare(id, head.name));
+  const coverFile = view.querySelector("#coverfile");
+  view.querySelector("#coverbtn")?.addEventListener("click", () => coverFile.click());
+  coverFile?.addEventListener("change", () => uploadCover(id, coverFile.files[0]));
+}
+
+// Upload a custom playlist cover. Downscales to a 640px square JPEG in the browser, then POSTs the
+// raw bytes to the server (owner or an editor only; the server re-checks and re-encodes).
+async function uploadCover(id, file) {
+  if (!file) return;
+  try {
+    const blob = await squareJpeg(file, 640);
+    const r = await fetch(`${BASE}/api/me/playlists/${id}/cover`, {
+      method: "POST", headers: { "Content-Type": "image/jpeg", ...authHeader() }, body: blob });
+    if (!r.ok) throw new Error(r.status);
+    toast("Cover mise à jour");
+    route();  // re-render: the fresh item carries the new image tag
+  } catch (e) {
+    toast("Échec de la cover" + (String(e).includes("403") ? " (pas les droits)" : ""));
+  }
+}
+
+function squareJpeg(file, px) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = c.height = px;
+      const g = c.getContext("2d");
+      const s = Math.min(img.width, img.height), sx = (img.width - s) / 2, sy = (img.height - s) / 2;
+      g.drawImage(img, sx, sy, s, s, 0, 0, px, px);
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error("encode"))), "image/jpeg", 0.9);
+    };
+    img.onerror = () => reject(new Error("decode"));
+    img.src = URL.createObjectURL(file);
+  });
 }
 
 // Share a playlist with other people on the server (owner only). Each one: no access / can view /

@@ -249,6 +249,31 @@ final class SonalexAPI {
         try await request(path, method: method, body: body, timeout: timeout)
     }
 
+    /// POST raw bytes (e.g. a custom playlist cover) with an explicit content type.
+    @discardableResult
+    func sendData(_ path: String, method: String = "POST", data: Data, contentType: String,
+                  timeout: TimeInterval = 60) async throws -> Data {
+        guard let s = session, let base, let url = URL(string: base + path) else { throw APIError.notLoggedIn }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = method
+        req.setValue(JellyfinClient.authHeader(token: s.token), forHTTPHeaderField: "Authorization")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        let result: (Data, URLResponse)
+        do {
+            result = try await URLSession.shared.data(for: req)
+        } catch {
+            Connectivity.shared.requestFailed()
+            throw APIError.unreachable
+        }
+        let code = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let detail = (try? JSONSerialization.jsonObject(with: result.0) as? [String: Any])?["detail"] as? String
+            throw Failure.server(detail ?? "Sonalex server error (\(code)).")
+        }
+        return result.0
+    }
+
     func fetch<T: Decodable>(_ path: String, _ query: [String: String] = [:], timeout: TimeInterval = 20) async throws -> T {
         try await get(path, query, timeout: timeout)
     }

@@ -195,6 +195,12 @@ final class PlaylistSharing {
         _ = try await SonalexAPI.shared.send("/api/me/playlists/\(playlistId)/shares/\(userId)",
                                              method: "DELETE")
     }
+
+    /// Upload a custom cover (JPEG) for a playlist the user owns or may edit.
+    func setCover(_ playlistId: String, jpeg: Data) async throws {
+        try await SonalexAPI.shared.sendData("/api/me/playlists/\(playlistId)/cover",
+                                             data: jpeg, contentType: "image/jpeg")
+    }
 }
 
 // MARK: - Store

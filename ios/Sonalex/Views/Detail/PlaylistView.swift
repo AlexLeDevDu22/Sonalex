@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -15,6 +16,8 @@ struct PlaylistView: View {
     @State private var newName = ""
     @State private var search = ""
     @State private var managingAccess = false
+    @State private var pickingCover = false
+    @State private var coverItem: PhotosPickerItem?
 
     private var title: String { playlist.displayTitle }
 
@@ -112,6 +115,7 @@ struct PlaylistView: View {
                 Menu {
                     if canEdit {
                         Button { addingSongs = true } label: { Label("Add Songs", systemImage: "plus") }
+                        Button { pickingCover = true } label: { Label("Change Cover…", systemImage: "photo") }
                     }
                     Button { newName = title; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                     if isMine {
@@ -134,6 +138,11 @@ struct PlaylistView: View {
         }
         .sheet(isPresented: $managingAccess) {
             ManageAccessSheet(playlist: playlist).appEnvironment()
+        }
+        .photosPicker(isPresented: $pickingCover, selection: $coverItem, matching: .images)
+        .onChange(of: coverItem) { _, item in
+            guard let item else { return }
+            Task { await uploadCover(item) }
         }
         .confirmationDialog("Delete “\(title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) {
@@ -187,13 +196,46 @@ struct PlaylistView: View {
         }
         loading = false
     }
+
+    private func uploadCover(_ item: PhotosPickerItem) async {
+        defer { coverItem = nil }
+        guard let raw = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: raw),
+              let jpeg = PlaylistView.squareJPEG(image, side: 640) else {
+            ToastCenter.shared.show("Couldn’t read that image", systemImage: "exclamationmark.triangle.fill")
+            return
+        }
+        do {
+            try await PlaylistSharing.shared.setCover(playlist.id, jpeg: jpeg)
+            ToastCenter.shared.show("Cover updated", systemImage: "photo")
+            await load()  // (header artwork refreshes next time the playlist is opened)
+        } catch {
+            ToastCenter.shared.error(error)
+        }
+    }
+
+    /// Centre-crop to a square and scale to `side`×`side`, as JPEG — matching the auto covers.
+    static func squareJPEG(_ image: UIImage, side: CGFloat) -> Data? {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let square = CGSize(width: side, height: side)
+        let rendered = UIGraphicsImageRenderer(size: square, format: format).image { _ in
+            let s = min(image.size.width, image.size.height)
+            let scale = side / s
+            let drawn = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2,
+                                  width: drawn.width, height: drawn.height))
+        }
+        return rendered.jpegData(compressionQuality: 0.9)
+    }
 }
 
 // MARK: - Manage access (owner only)
 
 /// Share a playlist with other people on the server, each view-only or allowed to edit. The owner
-/// stays the owner; a person it's shared with sees it in their own library (and, if they use
-/// Spotify/Deezer, it can later be mirrored there — see the sync layer).
+/// stays the owner; a person it's shared with sees it in their own Sonalex library. (It is not
+/// pushed back to their real Spotify/Deezer account — those APIs no longer grant write access.)
 private struct ManageAccessSheet: View {
     let playlist: Item
 

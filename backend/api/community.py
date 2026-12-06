@@ -390,6 +390,49 @@ def remove_playlist_share(playlist_id: str, user_id: str, a: Auth = Depends(auth
     _shares_record(playlist_id, a.user_id, None, None, uid, None)
 
 
+def _can_edit_playlist(playlist_id: str, a: Auth) -> bool:
+    """True if this user may change the playlist (its owner, or a sharee allowed to edit)."""
+    with _shares_lock:
+        entry = _shares_load().get(playlist_id)
+    if entry:
+        if entry.get("owner") == a.user_id:
+            return True
+        share = (entry.get("users") or {}).get(a.user_id)
+        return bool(share and share.get("canEdit"))
+    # Not shared with anyone: editable only if it's the caller's own (visible under their token).
+    return _playlist_name(playlist_id, a.headers, a.user_id) is not None
+
+
+@router.post("/api/me/playlists/{playlist_id}/cover", status_code=204)
+async def set_playlist_cover(playlist_id: str, request: Request, a: Auth = Depends(auth)):
+    """Upload a custom cover for a playlist. Body: raw image bytes (JPEG/PNG). Owner or an editor.
+
+    Covers are only auto-generated at playlist creation (sync.py / deezer_sync.py), so a custom
+    cover uploaded here is never overwritten by a later sync."""
+    if not _can_edit_playlist(playlist_id, a):
+        raise HTTPException(403, "Only the owner or an editor can change the cover")
+    raw = await request.body()
+    if not raw:
+        raise HTTPException(400, "Empty image")
+    if len(raw) > 12 * 1024 * 1024:
+        raise HTTPException(413, "Image too large (max 12 MB)")
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+
+    import jellyfin
+
+    try:
+        img = ImageOps.exif_transpose(Image.open(BytesIO(raw))).convert("RGB")
+        img = ImageOps.fit(img, (640, 640))  # square, centre-cropped, like the auto covers
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+    except Exception:
+        raise HTTPException(400, "Not a valid image")
+    if not await run_in_threadpool(jellyfin.set_item_cover_bytes, playlist_id, buf.getvalue()):
+        raise HTTPException(502, "Jellyfin rejected the cover")
+
+
 @router.get("/api/me/shared-playlists")
 def shared_with_me(a: Auth = Depends(auth)):
     """Playlists other users shared with me: {playlistId: {owner, ownerName, canEdit}}.
