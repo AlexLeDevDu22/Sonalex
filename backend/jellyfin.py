@@ -4,6 +4,7 @@ jellyfin.py – Client API Jellyfin
 Gère l'authentification, les playlists, les favoris et l'index des fichiers.
 """
 
+import hashlib
 import requests
 from dotenv import load_dotenv
 import os
@@ -435,29 +436,38 @@ def distinct_album_cover(playlist_id: str) -> bytes | None:
         items = r.json().get("Items", []) if r.ok else []
     except Exception:
         return None
-    seen, urls = set(), []
+    # Candidate cover URLs, de-duplicated by image id+tag (so the same album isn't listed twice).
+    seen_key, candidates = set(), []
     for it in items:
-        album = it.get("AlbumId") or it.get("Id")
-        if album in seen:
-            continue
-        seen.add(album)
         if it.get("AlbumId") and it.get("AlbumPrimaryImageTag"):
             img_id, tag = it["AlbumId"], it["AlbumPrimaryImageTag"]
         else:
             img_id, tag = it.get("Id"), (it.get("ImageTags") or {}).get("Primary")
-        if not tag:
+        if not img_id or not tag:
             continue
-        urls.append(f"{SERVER}/Items/{img_id}/Images/Primary?tag={tag}&height=320")
-        if len(urls) == 4:
+        key = f"{img_id}:{tag}"
+        if key in seen_key:
+            continue
+        seen_key.add(key)
+        candidates.append(f"{SERVER}/Items/{img_id}/Images/Primary?tag={tag}&height=320")
+        if len(candidates) >= 20:
             break
-    imgs = []
-    for u in urls:
+    # Download, keeping only *visually distinct* covers: two tracks of the same album (or two
+    # releases that share the same artwork) must never fill two tiles. Dedup on the image bytes.
+    imgs, seen_hash = [], set()
+    for u in candidates:
         try:
             resp = requests.get(u, headers=HEADERS, timeout=TIMEOUT)
             resp.raise_for_status()
+            digest = hashlib.md5(resp.content).hexdigest()
+            if digest in seen_hash:
+                continue
+            seen_hash.add(digest)
             imgs.append(Image.open(BytesIO(resp.content)).convert("RGB"))
         except Exception:
             pass
+        if len(imgs) == 4:
+            break
     if not imgs:
         return None
     size = 640
@@ -474,10 +484,17 @@ def distinct_album_cover(playlist_id: str) -> bytes | None:
     return buf.getvalue()
 
 
+def _is_auto_collage(url: str) -> bool:
+    """Spotify/Deezer auto-generated playlist collages (not a real custom cover). These repeat albums
+    when a playlist spans few of them, so we prefer our own distinct 2×2 mosaic over them."""
+    return any(h in url for h in ("mosaic.scdn.co", "mosaic.fcdn", "/cover/mosaic", "/mosaic/"))
+
+
 def fix_playlist_cover(playlist_id: str, source_image_url: str | None = None) -> bool:
-    """Give a playlist a good cover: the source service's own cover if it has one, else a 2×2
-    mosaic of distinct albums."""
-    if source_image_url:
+    """Give a playlist a good cover: the source service's own *custom* cover if it has one, else a
+    2×2 mosaic of 4 distinct album covers. A service's auto-collage is ignored in favour of ours
+    (ours guarantees four different albums)."""
+    if source_image_url and not _is_auto_collage(source_image_url):
         if set_item_cover(playlist_id, source_image_url):
             return True
     data = distinct_album_cover(playlist_id)
