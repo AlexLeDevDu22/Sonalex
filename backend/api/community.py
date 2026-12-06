@@ -334,49 +334,59 @@ def _playlist_name(playlist_id: str, headers: dict, user_id: str) -> str | None:
     return r.json().get("Name") if r.ok else None
 
 
-@router.get("/api/me/playlists/{playlist_id}/shares")
-def playlist_shares(playlist_id: str, a: Auth = Depends(auth)):
-    """Who this playlist is shared with: [{id, name, canEdit}]. Owner only (Jellyfin enforces it)."""
+def _registry_users(playlist_id: str) -> dict[str, bool]:
+    """The current sharees of a playlist, from Sonalex's registry: {uid: canEdit}."""
+    with _shares_lock:
+        entry = _shares_load().get(playlist_id) or {}
+    return {uid: bool(v.get("canEdit")) for uid, v in (entry.get("users") or {}).items()}
+
+
+def _apply_shares(playlist_id: str, headers: dict, users: dict[str, bool], name: str | None):
+    """Set the playlist's whole share list in one UpdatePlaylist call (owner token).
+
+    We deliberately avoid Jellyfin's `POST /Playlists/{id}/Users/{uid}` (AddUserToShares): on this
+    build it throws a NullReferenceException when the playlist has no shares yet. UpdatePlaylist sets
+    the Users list wholesale, keeps the tracks (Ids omitted = unchanged) and the playlist private."""
     from .library import jf_request
 
-    r = jf_request("GET", f"/Playlists/{playlist_id}/Users", headers=a.headers)
+    body: dict = {"Users": [{"UserId": uid, "CanEdit": bool(ce)} for uid, ce in users.items()],
+                  "IsPublic": False}
+    if name:
+        body["Name"] = name
+    r = jf_request("POST", f"/Playlists/{playlist_id}", headers=headers, json=body)
     if r.status_code in (400, 401, 403):
-        raise HTTPException(403, "Only the playlist's owner can manage who it's shared with")
+        raise HTTPException(403, "Only the playlist's owner can change its sharing")
     r.raise_for_status()
-    out = []
-    for u in r.json() or []:
-        uid = (u.get("UserId") or "").replace("-", "").lower()
-        out.append({"id": uid, "name": _share_name(uid), "canEdit": bool(u.get("CanEdit"))})
-    return {"shares": out}
+
+
+@router.get("/api/me/playlists/{playlist_id}/shares")
+def playlist_shares(playlist_id: str, a: Auth = Depends(auth)):
+    """Who this playlist is shared with: [{id, name, canEdit}], from Sonalex's share registry."""
+    return {"shares": [{"id": uid, "name": _share_name(uid), "canEdit": ce}
+                       for uid, ce in _registry_users(playlist_id).items()]}
 
 
 @router.put("/api/me/playlists/{playlist_id}/shares", status_code=204)
 def set_playlist_share(playlist_id: str, body: ShareBody, a: Auth = Depends(auth)):
     """Share with a user (or change their edit permission)."""
-    from .library import jf_request
-
     uid = body.userId.replace("-", "").lower()
     if uid == a.user_id:
         raise HTTPException(400, "You already own this playlist")
-    r = jf_request("POST", f"/Playlists/{playlist_id}/Users/{uid}", headers=a.headers,
-                   json={"CanEdit": bool(body.canEdit)})
-    if r.status_code in (400, 401, 403):
-        raise HTTPException(403, "Only the playlist's owner can share it")
-    r.raise_for_status()
-    _shares_record(playlist_id, a.user_id, _share_name(a.user_id),
-                   _playlist_name(playlist_id, a.headers, a.user_id), uid, bool(body.canEdit))
+    name = _playlist_name(playlist_id, a.headers, a.user_id)
+    users = _registry_users(playlist_id)
+    users[uid] = bool(body.canEdit)
+    _apply_shares(playlist_id, a.headers, users, name)
+    _shares_record(playlist_id, a.user_id, _share_name(a.user_id), name, uid, bool(body.canEdit))
 
 
 @router.delete("/api/me/playlists/{playlist_id}/shares/{user_id}", status_code=204)
 def remove_playlist_share(playlist_id: str, user_id: str, a: Auth = Depends(auth)):
     """Stop sharing with a user."""
-    from .library import jf_request
-
     uid = user_id.replace("-", "").lower()
-    r = jf_request("DELETE", f"/Playlists/{playlist_id}/Users/{uid}", headers=a.headers)
-    if r.status_code in (400, 401, 403):
-        raise HTTPException(403, "Only the playlist's owner can change its sharing")
-    r.raise_for_status()
+    name = _playlist_name(playlist_id, a.headers, a.user_id)
+    users = _registry_users(playlist_id)
+    users.pop(uid, None)
+    _apply_shares(playlist_id, a.headers, users, name)
     _shares_record(playlist_id, a.user_id, None, None, uid, None)
 
 
