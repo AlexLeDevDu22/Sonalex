@@ -28,6 +28,7 @@ object PlayerDiagnostics {
         entry["queue"] = player.queue.size
         entry["device"] = "android"
         entry.putAll(info)
+        if (com.alexgarin.sonalex.BuildConfig.DEBUG) android.util.Log.i("SonalexPlayer", "$event $info")
         App.scope.launch {
             pending.add(entry)
             if (pending.size > 200) pending.subList(0, pending.size - 200).clear()

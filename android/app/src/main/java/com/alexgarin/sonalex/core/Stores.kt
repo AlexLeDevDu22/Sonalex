@@ -33,7 +33,7 @@ object Sym {
     val check = Icons.Rounded.Check
     val close = Icons.Rounded.Close
     val download = Icons.Outlined.ArrowCircleDown
-    val downloaded = Icons.Rounded.ArrowCircleDown
+    val downloaded = Icons.Rounded.DownloadForOffline
     val removeCircle = Icons.Rounded.RemoveCircleOutline
     val playNext = Icons.Rounded.QueuePlayNext
     val addToQueue = Icons.Rounded.QueueMusic
@@ -114,6 +114,7 @@ object ToastCenter {
     private var counter = 0L
 
     fun show(message: String, icon: ImageVector = Sym.check) {
+        if (com.alexgarin.sonalex.BuildConfig.DEBUG) android.util.Log.i("SonalexToast", message)
         toast = Toast(++counter, message, icon)
         hideJob?.cancel()
         hideJob = App.scope.launch {
