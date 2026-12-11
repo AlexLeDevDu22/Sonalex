@@ -141,7 +141,8 @@ def download_spotify(song: Song):
             # downloading the song); stdin closed so it can never wait for an answer.
             [sys.executable, "-m", "spotdl", "download", url, "--output", tmp, "--format", "mp3"]
             + (["--cookie-file", cookie_file()] if cookie_file() else []),
-            capture_output=True, text=True, timeout=600, env=os.environ.copy(), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL,
+            env={**os.environ, "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")},
         )
         files = [f for f in os.listdir(tmp) if f.endswith(".mp3")]
         if res.returncode != 0 or not files:
