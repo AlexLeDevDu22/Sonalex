@@ -10,6 +10,8 @@ import subprocess
 
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
+
+from yt_auth import cookie_file, with_cookies
 from ytmusicapi import YTMusic
 
 import local_song
@@ -117,7 +119,7 @@ def find_sources(song: Song) -> list[str]:
             results = []
         sources += [f"https://music.youtube.com/watch?v={v}" for v in ranked(results[:limit], need_artist)]
     try:
-        with YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True}) as ydl:
+        with YoutubeDL(with_cookies({"quiet": True, "no_warnings": True, "extract_flat": True})) as ydl:
             found = ydl.extract_info(f"ytsearch8:{song.artist} {song.title} audio", download=False) or {}
         sources += [f"https://www.youtube.com/watch?v={v}"
                     for v in ranked(found.get("entries") or [], need_artist=False, duration_key="duration",
@@ -137,7 +139,8 @@ def download_spotify(song: Song):
         res = subprocess.run(
             # No --download-deno (spotdl then asks "download it anyway? (y/N)" and stops without
             # downloading the song); stdin closed so it can never wait for an answer.
-            [sys.executable, "-m", "spotdl", "download", url, "--output", tmp, "--format", "mp3"],
+            [sys.executable, "-m", "spotdl", "download", url, "--output", tmp, "--format", "mp3"]
+            + (["--cookie-file", cookie_file()] if cookie_file() else []),
             capture_output=True, text=True, timeout=600, env=os.environ.copy(), stdin=subprocess.DEVNULL,
         )
         files = [f for f in os.listdir(tmp) if f.endswith(".mp3")]
@@ -252,7 +255,7 @@ def download_song(song: Song) -> str:
         for url in sources:
             try:
                 print(f"  ⬇ {url}")
-                with YoutubeDL(ydl_opts) as ydl:
+                with YoutubeDL(with_cookies(ydl_opts)) as ydl:
                     ydl.download([url])
                 if os.path.exists(staged.local_path):
                     break

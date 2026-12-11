@@ -22,6 +22,7 @@ import jellyfin
 import local_song
 from config import TEMP_ROOT
 from downloading import find_sources
+from yt_auth import with_cookies
 from sync_lock import sync_lock
 from utils.tag_mp3_metadata import add_metadata_to_mp3
 
@@ -53,7 +54,7 @@ def try_source(url: str, staging: str) -> str | None:
         "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
     }
     try:
-        with YoutubeDL(opts) as ydl:
+        with YoutubeDL(with_cookies(opts)) as ydl:
             ydl.download([url])
     except Exception as e:
         print(f"    indisponible ({str(e)[:80]})")

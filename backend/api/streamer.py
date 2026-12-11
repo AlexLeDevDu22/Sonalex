@@ -233,7 +233,8 @@ class Streamer:
 
         opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 15,
                 "format": "140/bestaudio[ext=m4a]/bestaudio"}
-        with YoutubeDL(opts) as ydl:
+        from yt_auth import with_cookies
+        with YoutubeDL(with_cookies(opts)) as ydl:
             info = ydl.extract_info(source, download=False)
         if info and info.get("entries"):
             entries = [e for e in info["entries"] if e]
@@ -292,8 +293,9 @@ class Streamer:
 
         job.state = "downloading"
         raw = TEMP_DIR / f"{job.key.replace(':', '_')}.src"
-        with YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "format": "bestaudio/best",
-                        "outtmpl": str(raw) + ".%(ext)s"}) as ydl:
+        from yt_auth import with_cookies
+        with YoutubeDL(with_cookies({"quiet": True, "no_warnings": True, "noplaylist": True, "format": "bestaudio/best",
+                        "outtmpl": str(raw) + ".%(ext)s"})) as ydl:
             info = ydl.extract_info(source, download=True)
             if info and info.get("entries"):
                 info = info["entries"][0]
