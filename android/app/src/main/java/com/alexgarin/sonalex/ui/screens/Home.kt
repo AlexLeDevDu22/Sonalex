@@ -420,7 +420,7 @@ private fun MomentFavoriteCard(track: Item, count: Int) {
             }
             Text(track.title, style = Type.title3.bold(), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(track.artistLine, style = Type.subheadline, color = Theme.colors.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (count > 1) Text("Picked $count times this week", style = Type.caption, color = Theme.colors.tertiaryLabel)
+            if (count > 1) Text("Played $count times this week", style = Type.caption, color = Theme.colors.tertiaryLabel)
         }
         Spacer(Modifier.width(8.dp))
         Box(Modifier.size(40.dp).clip(CircleShape).background(MomentGradient), contentAlignment = Alignment.Center) {

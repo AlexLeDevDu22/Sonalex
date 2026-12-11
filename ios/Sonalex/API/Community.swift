@@ -476,7 +476,6 @@ final class SocialReporter {
     }
 
     private func tick() {
-        guard ServerFeatures.shared.accounts else { return }
         let player = PlayerManager.shared
         // The device that makes the sound reports it, not the ones controlling it.
         let track = player.isRemote ? nil : player.current
@@ -487,11 +486,14 @@ final class SocialReporter {
             startedAt = Date()
         }
         if track != nil, player.isPlaying, !player.isBuffering { listened += 5 }
+        guard ServerFeatures.shared.accounts else { return }
         reportMoment()
     }
 
     private func flush() {
-        guard let track = current, listened >= 10 else { return }
+        guard let track = current else { return }
+        MomentFavorite.shared.listened(track, seconds: listened)
+        guard ServerFeatures.shared.accounts, listened >= 10 else { return }
         var body: [String: Any] = ["title": track.title, "artist": track.artistLine, "listened": listened,
                                    "duration": track.duration, "at": startedAt.timeIntervalSince1970]
         if !track.isExternal { body["itemId"] = track.id }

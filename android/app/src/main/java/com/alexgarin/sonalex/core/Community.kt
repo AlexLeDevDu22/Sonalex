@@ -475,7 +475,6 @@ object SocialReporter {
     fun flushNow() = tick()
 
     private fun tick() {
-        if (!ServerFeatures.accounts) return
         val player = PlayerManager
         // The device that makes the sound reports it, not the ones controlling it.
         val track = if (player.isRemote) null else player.current
@@ -486,12 +485,14 @@ object SocialReporter {
             startedAt = System.currentTimeMillis()
         }
         if (track != null && player.isPlaying && !player.isBuffering) listened += 5
+        if (!ServerFeatures.accounts) return
         reportMoment()
     }
 
     private fun flush() {
         val track = current ?: return
-        if (listened < 10) return
+        MomentFavorite.listened(track, listened)
+        if (!ServerFeatures.accounts || listened < 10) return
         val body = mutableMapOf<String, Any>("title" to track.title, "artist" to track.artistLine, "listened" to listened,
             "duration" to track.duration, "at" to startedAt / 1000.0)
         if (!track.isExternal) body["itemId"] = track.id

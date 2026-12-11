@@ -49,57 +49,80 @@ final class PlayStats {
 
 // MARK: - Favourite of the moment
 
-/// The song you pick yourself the most lately (taps on a song, not what plays next on its own).
-/// Recent picks weigh more (half-life ~5 days), so it changes with your phases.
+/// The song you've really been listening to the most lately. Only actual listens count (at least
+/// 30 s, or half the song): tapping a song that doesn't start, or tapping it three times in a row,
+/// counts for nothing, and the same song counts at most once every 10 minutes. Recent listens weigh
+/// more (half-life ~5 days), and a song added to the library lately gets a small boost — the new
+/// favourite you keep playing shows up without needing to be picked by hand.
 @MainActor
 @Observable
 final class MomentFavorite {
     static let shared = MomentFavorite()
 
-    private struct Picks: Codable { var item: Item; var dates: [Date] }
-    @ObservationIgnored private var picks: [String: Picks]
+    private struct Listens: Codable { var item: Item; var dates: [Date] }
+    @ObservationIgnored private var listens: [String: Listens]
     private(set) var current: Item?
-    /// Times it was picked over the last 7 days.
+    /// Times it was listened to over the last 7 days.
     private(set) var weekCount = 0
-    private static let key = "momentFavorite.picks"
+    /// v2: older builds counted taps, not listens — that history is dropped.
+    private static let key = "momentFavorite.listens.v2"
 
     private init() {
-        picks = UserDefaults.standard.data(forKey: Self.key)
-            .flatMap { try? JSONDecoder().decode([String: Picks].self, from: $0) } ?? [:]
+        listens = UserDefaults.standard.data(forKey: Self.key)
+            .flatMap { try? JSONDecoder().decode([String: Listens].self, from: $0) } ?? [:]
+        UserDefaults.standard.removeObject(forKey: "momentFavorite.picks")
         recompute()
     }
 
-    func picked(_ track: Item) {
+    /// A tap on a song: no longer counted by itself (the listen that follows is).
+    func picked(_ track: Item) {}
+
+    /// A song stopped being the current one after `seconds` of real playback.
+    func listened(_ track: Item, seconds: Double) {
         guard track.isSong || track.type == nil else { return }
-        let cutoff = Date().addingTimeInterval(-30 * 86400)
-        var p = picks[track.id] ?? Picks(item: track, dates: [])
-        p.item = track
-        p.dates = p.dates.filter { $0 > cutoff } + [Date()]
-        picks[track.id] = p
-        picks = picks.filter { $0.value.dates.contains { $0 > cutoff } }
-        if let data = try? JSONEncoder().encode(picks) { UserDefaults.standard.set(data, forKey: Self.key) }
+        let needed = track.duration > 0 ? min(30, track.duration * 0.5) : 30
+        guard seconds >= needed else { return }
+        let now = Date()
+        var l = listens[track.id] ?? Listens(item: track, dates: [])
+        if let last = l.dates.last, now.timeIntervalSince(last) < 600 { return }
+        let cutoff = now.addingTimeInterval(-30 * 86400)
+        l.item = track
+        l.dates = l.dates.filter { $0 > cutoff } + [now]
+        listens[track.id] = l
+        listens = listens.filter { $0.value.dates.contains { $0 > cutoff } }
+        if let data = try? JSONEncoder().encode(listens) { UserDefaults.standard.set(data, forKey: Self.key) }
         recompute()
     }
 
     func isMoment(_ item: Item) -> Bool { current?.id == item.id }
 
+    private static func addedRecently(_ item: Item, now: Date) -> Bool {
+        guard let raw = item.dateCreated else { return false }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let date = f.date(from: String(raw.prefix(10))) else { return false }
+        return now.timeIntervalSince(date) < 21 * 86400
+    }
+
     private func recompute() {
         let now = Date()
-        func score(_ p: Picks) -> Double {
-            p.dates.reduce(0) { $0 + pow(0.5, now.timeIntervalSince($1) / (5 * 86400)) }
+        func score(_ l: Listens) -> Double {
+            let base = l.dates.reduce(0) { $0 + pow(0.5, now.timeIntervalSince($1) / (5 * 86400)) }
+            return Self.addedRecently(l.item, now: now) ? base * 1.25 : base
         }
-        // At least 3 picks over two weeks, and clearly ahead of the runner-up.
-        let ranked = picks.values
-            .filter { p in p.dates.filter { now.timeIntervalSince($0) < 14 * 86400 }.count >= 3 }
+        // At least 3 listens over two weeks, and clearly ahead of the runner-up.
+        let ranked = listens.values
+            .filter { l in l.dates.filter { now.timeIntervalSince($0) < 14 * 86400 }.count >= 3 }
             .map { ($0, score($0)) }
             .sorted { $0.1 > $1.1 }
         if let best = ranked.first, best.1 >= 2.5, ranked.count < 2 || best.1 >= ranked[1].1 * 1.15 {
             if current?.id != best.0.item.id { current = best.0.item }
             weekCount = best.0.dates.filter { now.timeIntervalSince($0) < 7 * 86400 }.count
-        } else if let cur = current, let p = picks[cur.id], let s = ranked.first(where: { $0.0.item.id == cur.id })?.1,
+        } else if let cur = current, let l = listens[cur.id], let s = ranked.first(where: { $0.0.item.id == cur.id })?.1,
                   s >= 2.5, s >= (ranked.first?.1 ?? 0) * 0.9 {
             // Keeps its title while still near the top (no flip-flopping between two songs).
-            weekCount = p.dates.filter { now.timeIntervalSince($0) < 7 * 86400 }.count
+            weekCount = l.dates.filter { now.timeIntervalSince($0) < 7 * 86400 }.count
         } else {
             current = nil
             weekCount = 0

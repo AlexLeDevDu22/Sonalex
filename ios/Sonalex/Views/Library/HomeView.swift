@@ -560,7 +560,7 @@ struct MomentFavoriteCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if count > 1 {
-                        Text("Picked \(count) times this week")
+                        Text("Played \(count) times this week")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     }

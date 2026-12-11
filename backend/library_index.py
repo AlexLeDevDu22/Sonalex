@@ -81,6 +81,25 @@ def find_file(key: str | None = None, isrc: str | None = None, title: str | None
     return fallback
 
 
+def key_for_path(path: str) -> str | None:
+    """The online key ("sp:<id>" / "dz:<id>") of the song filed at `path` in some library."""
+    try:
+        target = os.stat(path)
+    except OSError:
+        return None
+    for k, entry in _entries():
+        p = entry.get("path")
+        if not p:
+            continue
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) == (target.st_dev, target.st_ino):
+            return k if k.startswith(("sp:", "dz:")) else f"sp:{k}"
+    return None
+
+
 def find_key(key: str) -> str | None:
     """File of an online song key ("sp:<id>" / "dz:<id>") if someone on the server has it."""
     if key.startswith("sp:"):

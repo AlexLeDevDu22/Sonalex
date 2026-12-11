@@ -140,8 +140,20 @@ final class FavoritesStore {
         if newValue { ListenLater.shared.remove(item.id) }  // a favourite doesn't belong in "Listen Later"
         withBackgroundWrite("favorite") {
             do {
-                try await JellyfinClient.shared.setFavorite(item.id, newValue)
-                ConnectManager.shared.sendFavorite(ids: [item.id], value: newValue)
+                do {
+                    try await JellyfinClient.shared.setFavorite(item.id, newValue)
+                    ConnectManager.shared.sendFavorite(ids: [item.id], value: newValue)
+                } catch APIError.http(404) {
+                    // A friend's song (shared playlist): not in this library. The server favorites
+                    // the user's own copy, filing it into their library first if needed.
+                    struct R: Decodable { var itemId: String? }
+                    let data = try await SonalexAPI.shared.send("/api/me/favorite/\(item.id)", method: "POST",
+                                                                body: ["favorite": newValue], timeout: 120)
+                    let own = (try? JellyfinClient.decoder.decode(R.self, from: data))?.itemId
+                    if let own { self.overrides[own] = newValue }
+                    ConnectManager.shared.sendFavorite(ids: [item.id] + (own.map { [$0] } ?? []), value: newValue)
+                    JellyfinClient.shared.invalidateCache()
+                }
             } catch {
                 self.overrides[item.id] = !newValue
                 ToastCenter.shared.error(error)

@@ -153,8 +153,22 @@ object FavoritesStore {
         if (newValue) ListenLater.remove(item.id)  // a favourite doesn't belong in "Listen Later"
         backgroundWrite {
             try {
-                JellyfinClient.setFavorite(item.id, newValue)
-                ConnectManager.sendFavorite(listOf(item.id), newValue)
+                try {
+                    JellyfinClient.setFavorite(item.id, newValue)
+                    ConnectManager.sendFavorite(listOf(item.id), newValue)
+                } catch (e: ApiError.Http) {
+                    if (e.code != 404) throw e
+                    // A friend's song (shared playlist): not in this library. The server favorites
+                    // the user's own copy, filing it into their library first if needed.
+                    val data = SonalexApi.send("/api/me/favorite/${item.id}", "POST", mapOf("favorite" to newValue), timeout = 120.0)
+                    val own = runCatching {
+                        (AppJson.parseToJsonElement(data.decodeToString()) as kotlinx.serialization.json.JsonObject)["itemId"]
+                            ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                    }.getOrNull()
+                    if (own != null) overrides[own] = newValue
+                    ConnectManager.sendFavorite(listOfNotNull(item.id, own), newValue)
+                    JellyfinClient.invalidateCache()
+                }
             } catch (e: Exception) {
                 overrides[item.id] = !newValue
                 PlayerManager.syncFavoriteState()

@@ -201,48 +201,69 @@ object PlayStats {
 // MARK: - Favourite of the moment
 
 /**
- * The song you pick yourself the most lately (taps on a song, not what plays next on its own).
- * Recent picks weigh more (half-life ~5 days), so it changes with your phases.
+ * The song you've really been listening to the most lately. Only actual listens count (at least
+ * 30 s, or half the song): tapping a song that doesn't start, or tapping it three times in a row,
+ * counts for nothing, and the same song counts at most once every 10 minutes. Recent listens weigh
+ * more (half-life ~5 days), and a song added to the library lately gets a small boost.
  */
 object MomentFavorite {
-    @Serializable private data class Picks(val item: Item, val dates: List<Long>)
+    @Serializable private data class Listens(val item: Item, val dates: List<Long>)
 
-    private val file by lazy { dataFile("moment.json") }
-    private var picks: Map<String, Picks> = emptyMap()
+    /** v2: older builds counted taps, not listens — that history is dropped. */
+    private val file by lazy { dataFile("moment-v2.json") }
+    private var listens: Map<String, Listens> = emptyMap()
     var current by mutableStateOf<Item?>(null); private set
-    /** Times it was picked over the last 7 days. */
+    /** Times it was listened to over the last 7 days. */
     var weekCount by mutableIntStateOf(0); private set
     private var loaded = false
 
     fun load() {
         if (loaded) return
         loaded = true
-        picks = loadJson(file) { AppJson.decodeFromString(MapSerializer(String.serializer(), Picks.serializer()), it) } ?: emptyMap()
+        dataFile("moment.json").delete()
+        listens = loadJson(file) { AppJson.decodeFromString(MapSerializer(String.serializer(), Listens.serializer()), it) } ?: emptyMap()
         recompute()
     }
 
-    fun picked(track: Item) {
+    /** A tap on a song: no longer counted by itself (the listen that follows is). */
+    @Suppress("UNUSED_PARAMETER")
+    fun picked(track: Item) {}
+
+    /** A song stopped being the current one after `seconds` of real playback. */
+    fun listened(track: Item, seconds: Double) {
         load()
         if (!(track.isSong || track.type == null)) return
+        val needed = if (track.duration > 0) min(30.0, track.duration * 0.5) else 30.0
+        if (seconds < needed) return
         val now = System.currentTimeMillis()
+        val l = listens[track.id] ?: Listens(track, emptyList())
+        l.dates.lastOrNull()?.let { if (now - it < 600_000) return }
         val cutoff = now - 30L * 86_400_000
-        val p = picks[track.id] ?: Picks(track, emptyList())
-        val updated = picks.toMutableMap()
-        updated[track.id] = Picks(track, p.dates.filter { it > cutoff } + now)
-        picks = updated.filterValues { v -> v.dates.any { it > cutoff } }
-        val snapshot = picks
-        saveJson(file) { AppJson.encodeToString(MapSerializer(String.serializer(), Picks.serializer()), snapshot) }
+        val updated = listens.toMutableMap()
+        updated[track.id] = Listens(track, l.dates.filter { it > cutoff } + now)
+        listens = updated.filterValues { v -> v.dates.any { it > cutoff } }
+        val snapshot = listens
+        saveJson(file) { AppJson.encodeToString(MapSerializer(String.serializer(), Listens.serializer()), snapshot) }
         recompute()
     }
 
     fun isMoment(item: Item): Boolean = current?.id == item.id
 
+    private fun addedRecently(item: Item, now: Long): Boolean {
+        val raw = item.dateCreated ?: return false
+        val date = runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(raw.take(10))?.time }.getOrNull() ?: return false
+        return now - date < 21L * 86_400_000
+    }
+
     private fun recompute() {
         val now = System.currentTimeMillis()
-        fun score(p: Picks) = p.dates.sumOf { 0.5.pow((now - it) / (5.0 * 86_400_000)) }
-        // At least 3 picks over two weeks, and clearly ahead of the runner-up.
-        val ranked = picks.values
-            .filter { p -> p.dates.count { now - it < 14L * 86_400_000 } >= 3 }
+        fun score(l: Listens): Double {
+            val base = l.dates.sumOf { 0.5.pow((now - it) / (5.0 * 86_400_000)) }
+            return if (addedRecently(l.item, now)) base * 1.25 else base
+        }
+        // At least 3 listens over two weeks, and clearly ahead of the runner-up.
+        val ranked = listens.values
+            .filter { l -> l.dates.count { now - it < 14L * 86_400_000 } >= 3 }
             .map { it to score(it) }
             .sortedByDescending { it.second }
         val best = ranked.firstOrNull()
@@ -250,10 +271,9 @@ object MomentFavorite {
         if (best != null && best.second >= 2.5 && (ranked.size < 2 || best.second >= ranked[1].second * 1.15)) {
             if (current?.id != best.first.item.id) current = best.first.item
             weekCount = best.first.dates.count { now - it < 7L * 86_400_000 }
-        } else if (cur != null && picks[cur.id] != null &&
+        } else if (cur != null && listens[cur.id] != null &&
             (ranked.firstOrNull { it.first.item.id == cur.id }?.second ?: 0.0).let { s -> s >= 2.5 && s >= (ranked.firstOrNull()?.second ?: 0.0) * 0.9 }) {
-            // Keeps its title while still near the top (no flip-flopping between two songs).
-            weekCount = picks.getValue(cur.id).dates.count { now - it < 7L * 86_400_000 }
+            weekCount = listens.getValue(cur.id).dates.count { now - it < 7L * 86_400_000 }
         } else {
             current = null
             weekCount = 0

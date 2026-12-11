@@ -194,6 +194,44 @@ async def save(key: str, body: SaveBody, a: Auth = Depends(online)):
     return {"jellyfin": item}
 
 
+class FavoriteBody(BaseModel):
+    favorite: bool = True
+
+
+@app.post("/api/me/favorite/{item_id}")
+async def favorite_item(item_id: str, body: FavoriteBody, a: Auth = Depends(auth)):
+    """Favorite a song the user sees but doesn't own (a friend's, in a shared playlist): Jellyfin
+    answers 404 for it. Use the user's own copy of the same file, or file it into their library
+    (a hard link to the friend's file, nothing downloaded) and favorite that."""
+    from . import social
+    import library_index
+    from .library import jf_request
+
+    def work():
+        own = social.own_item(a.user_id, item_id)
+        if own:
+            jf_request("POST" if body.favorite else "DELETE", f"/UserFavoriteItems/{own}", headers=a.headers,
+                       params={"userId": a.user_id})
+            return {"itemId": own}
+        if not body.favorite:
+            return {"itemId": None}
+        r = jf_request("GET", "/Items", admin=True, params={"Ids": item_id, "Fields": "Path"})
+        items = r.json().get("Items", []) if r.ok else []
+        key = library_index.key_for_path(items[0]["Path"]) if items and items[0].get("Path") else None
+        if not key:
+            raise LookupError("This song can't be added to your library.")
+        saved = saver.save(key, True, None, a.headers, a.user_id)
+        return {"itemId": saved["Id"], "jellyfin": saved}
+
+    try:
+        return await run_in_threadpool(work)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        print("[favorite] failed:", repr(e))
+        raise HTTPException(500, str(e) or "Couldn’t add to favorites")
+
+
 class RadioBody(BaseModel):
     seed: dict
     recent: list[dict] = []
