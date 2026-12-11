@@ -77,27 +77,31 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Avatars of the friends, on Home (with who's listening right now). */
+/** On Home: only the friends listening right now (hidden when nobody is), with their song. */
 @Composable
 fun FriendsShelf() {
-    LaunchedEffect(Unit) { Community.refreshUsers() }
-    val friends = Community.friends
-    if (!ServerFeatures.accounts || friends.isEmpty()) return
+    // Who's listening changes all the time: keep it fresh while Home is on screen.
+    LaunchedEffect(Unit) {
+        while (true) {
+            Community.refreshUsers()
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
+    val listening = Community.friends.filter { it.nowPlaying != null }
+    if (!ServerFeatures.accounts || listening.isEmpty()) return
     Box(Modifier.padding(top = 12.dp, bottom = 22.dp)) {
-        Shelf("Friends", Route.Friends) {
-            items(friends, key = { it.id }) { user ->
+        Shelf("Listening Now", Route.Friends) {
+            items(listening, key = { it.id }) { user ->
                 Column(Modifier.width(92.dp).pressable { AppRouter.open(Route.Friend(user.id, user.name)) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box {
                         Avatar(user.name, 72.dp)
-                        if (user.nowPlaying != null) {
-                            Box(Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape).background(Accent), contentAlignment = Alignment.Center) {
-                                Icon(Sym.waveform, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                            }
+                        Box(Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape).background(Accent), contentAlignment = Alignment.Center) {
+                            Icon(Sym.waveform, null, tint = Color.White, modifier = Modifier.size(13.dp))
                         }
                     }
                     Text(user.name, style = Type.subheadline.medium(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(user.nowPlaying?.title ?: user.moment?.title ?: " ", style = Type.caption, color = Theme.colors.secondaryLabel,
+                    Text(user.nowPlaying?.title ?: " ", style = Type.caption, color = Theme.colors.secondaryLabel,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

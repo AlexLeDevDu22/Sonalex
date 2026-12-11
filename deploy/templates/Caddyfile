@@ -9,6 +9,14 @@
 }
 
 :@PUBLIC_PORT@ {
+	# Favorites: through the Sonalex server, so a friend's song (shared playlist) can be favorited too.
+	@favorite {
+		path /UserFavoriteItems/*
+		method POST DELETE
+	}
+	handle @favorite {
+		reverse_proxy 127.0.0.1:@SERVER_PORT@
+	}
 	@server path /sonalex/* /musique/*
 	handle @server {
 		uri strip_prefix /sonalex

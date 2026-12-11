@@ -220,29 +220,31 @@ private struct FriendRow: View {
     }
 }
 
-/// Avatars of the friends, on Home (with who's listening right now).
+/// On Home: only the friends listening right now (hidden when nobody is), with their song.
 struct FriendsShelf: View {
     @State private var community = Community.shared
 
+    private var listening: [SocialUser] {
+        community.friends.filter { $0.nowPlaying != nil }
+    }
+
     var body: some View {
         Group {
-            if ServerFeatures.shared.accounts, !community.friends.isEmpty {
-                Shelf("Friends", destination: .friends) {
-                    ForEach(community.friends) { user in
+            if ServerFeatures.shared.accounts, !listening.isEmpty {
+                Shelf("Listening Now", destination: .friends) {
+                    ForEach(listening) { user in
                         NavigationLink(value: Route.friend(id: user.id, name: user.name)) {
                             VStack(spacing: 6) {
                                 Avatar(name: user.name, size: 72)
                                     .overlay(alignment: .bottomTrailing) {
-                                        if user.nowPlaying != nil {
-                                            Image(systemName: "waveform")
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(.white)
-                                                .padding(5)
-                                                .background(Color.appAccent, in: Circle())
-                                        }
+                                        Image(systemName: "waveform")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .padding(5)
+                                            .background(Color.appAccent, in: Circle())
                                     }
                                 Text(user.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                                Text(user.nowPlaying?.title ?? user.moment?.title ?? " ")
+                                Text(user.nowPlaying?.title ?? " ")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -254,7 +256,13 @@ struct FriendsShelf: View {
                 }
             }
         }
-        .task { await community.refreshUsers() }
+        .task {
+            // Who's listening changes all the time: keep it fresh while Home is on screen.
+            while !Task.isCancelled {
+                await community.refreshUsers()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
     }
 }
 
