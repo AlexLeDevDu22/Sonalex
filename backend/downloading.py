@@ -12,6 +12,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from yt_auth import cookie_file, with_cookies
+import yt_auth
 from ytmusicapi import YTMusic
 
 import local_song
@@ -238,7 +239,7 @@ def download_song(song: Song) -> str:
         "overwrites": True,
         "retries": 10,
         "fragment_retries": 10,
-        "extractor_retries": 10,
+        "extractor_retries": 3,
         "socket_timeout": 30,
         "ignoreerrors": False,
         "postprocessors": [
@@ -254,6 +255,8 @@ def download_song(song: Song) -> str:
         # First source that really downloads (a matching video may have been removed).
         last_error = None
         for url in sources:
+            yt_auth.check()
+            yt_auth.pace()
             try:
                 print(f"  ⬇ {url}")
                 with YoutubeDL(with_cookies(ydl_opts)) as ydl:
@@ -261,6 +264,9 @@ def download_song(song: Song) -> str:
                 if os.path.exists(staged.local_path):
                     break
             except DownloadError as e:
+                if yt_auth.is_bot_check(e):
+                    yt_auth.mark_blocked()
+                    raise
                 last_error = e
                 print(f"    indisponible, source suivante")
         else:

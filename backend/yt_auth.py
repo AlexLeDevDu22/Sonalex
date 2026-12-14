@@ -61,3 +61,65 @@ def with_cookies(opts: dict) -> dict:
     if path:
         extra["cookiefile"] = path
     return {**opts, **extra}
+
+
+# --- Going easy on YouTube ---------------------------------------------------------------------
+# When YouTube asks to "confirm you're not a bot", every further request makes it worse: stop
+# asking for a while (all processes share the mark), and space out background downloads.
+import fcntl
+import time
+
+_STATE = COOKIES.parent.parent / "temp"
+BLOCK_FILE = _STATE / "youtube-blocked-until"
+PACE_FILE = _STATE / "youtube-last-download"
+BLOCK_SECONDS = 20 * 60
+DOWNLOAD_SPACING = 20  # seconds between two background downloads
+
+
+class YouTubeBlocked(RuntimeError):
+    pass
+
+
+def is_bot_check(error) -> bool:
+    text = str(error)
+    return "not a bot" in text or "Sign in to confirm" in text
+
+
+def mark_blocked() -> None:
+    try:
+        _STATE.mkdir(parents=True, exist_ok=True)
+        BLOCK_FILE.write_text(str(time.time() + BLOCK_SECONDS))
+        print(f"[youtube] bot check: pausing YouTube requests for {BLOCK_SECONDS // 60} min")
+    except OSError:
+        pass
+
+
+def check() -> None:
+    """Raise right away (no request) while YouTube is in its "not a bot" mood."""
+    try:
+        until = float(BLOCK_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    if time.time() < until:
+        raise YouTubeBlocked(f"YouTube is blocking this server for now (retry in {int(until - time.time()) // 60 + 1} min)")
+
+
+def pace() -> None:
+    """Background downloads: at most one every DOWNLOAD_SPACING seconds, across processes."""
+    try:
+        _STATE.mkdir(parents=True, exist_ok=True)
+        with open(PACE_FILE, "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            try:
+                last = float(f.read() or 0)
+            except ValueError:
+                last = 0.0
+            wait = last + DOWNLOAD_SPACING - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            f.seek(0)
+            f.truncate()
+            f.write(str(time.time()))
+    except OSError:
+        pass

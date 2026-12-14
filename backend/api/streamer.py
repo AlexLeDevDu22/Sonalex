@@ -233,9 +233,16 @@ class Streamer:
 
         opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 15,
                 "format": "140/bestaudio[ext=m4a]/bestaudio"}
+        import yt_auth
         from yt_auth import with_cookies
-        with YoutubeDL(with_cookies(opts)) as ydl:
-            info = ydl.extract_info(source, download=False)
+        yt_auth.check()
+        try:
+            with YoutubeDL(with_cookies(opts)) as ydl:
+                info = ydl.extract_info(source, download=False)
+        except Exception as e:
+            if yt_auth.is_bot_check(e):
+                yt_auth.mark_blocked()
+            raise
         if info and info.get("entries"):
             entries = [e for e in info["entries"] if e]
             if not entries:
