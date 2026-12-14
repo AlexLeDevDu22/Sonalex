@@ -17,6 +17,14 @@
 	handle @favorite {
 		reverse_proxy 127.0.0.1:@SERVER_PORT@
 	}
+	# The artist list, without the per-artist ChildCount that makes Jellyfin take ~25 s.
+	@artists {
+		path /Artists/AlbumArtists
+		method GET
+	}
+	handle @artists {
+		reverse_proxy 127.0.0.1:@SERVER_PORT@
+	}
 	@server path /sonalex/* /musique/*
 	handle @server {
 		uri strip_prefix /sonalex

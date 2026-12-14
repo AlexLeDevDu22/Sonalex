@@ -331,7 +331,8 @@ final class JellyfinClient {
     }
 
     func albumArtists(_ q: [String: String] = [:]) async throws -> [Item] {
-        var query = ["userId": userId, "SortBy": "SortName", "Fields": Self.fields]
+        // No ChildCount: unused for artists, and it makes Jellyfin take ~25 s for the whole list.
+        var query = ["userId": userId, "SortBy": "SortName", "Fields": "Genres,DateCreated"]
         query.merge(q) { _, new in new }
         let r: ItemsResult = try await get("/Artists/AlbumArtists", query)
         return r.items

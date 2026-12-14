@@ -321,7 +321,8 @@ object JellyfinClient {
         items(mapOf("ArtistIds" to artistId, "IncludeItemTypes" to "Audio", "SortBy" to "Album,ParentIndexNumber,IndexNumber,SortName"))
 
     suspend fun albumArtists(q: Map<String, String> = emptyMap()): List<Item> {
-        val query = mutableMapOf("userId" to userId, "SortBy" to "SortName", "Fields" to FIELDS)
+        // No ChildCount: unused for artists, and it makes Jellyfin take ~25 s for the whole list.
+        val query = mutableMapOf("userId" to userId, "SortBy" to "SortName", "Fields" to "Genres,DateCreated")
         query.putAll(q)
         return get<ItemsResult>("/Artists/AlbumArtists", query).items
     }

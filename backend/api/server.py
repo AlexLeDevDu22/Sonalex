@@ -262,6 +262,22 @@ async def favorite_passthrough(item_id: str, request: Request, a: Auth = Depends
         raise HTTPException(500, str(e) or "Couldn’t add to favorites")
 
 
+@app.get("/Artists/AlbumArtists")
+async def album_artists_passthrough(request: Request, a: Auth = Depends(auth)):
+    """Caddy sends the apps' artist list here. Jellyfin takes ~25 s for the whole list when asked
+    for ChildCount (a count per artist, unused for artists), past the apps' 20 s timeout: drop it."""
+    from .library import jf_request
+    params = []
+    for k, v in request.query_params.multi_items():
+        if k.lower() == "fields":
+            v = ",".join(f for f in v.split(",") if f.strip() and f.strip().lower() != "childcount")
+            if not v:
+                continue
+        params.append((k, v))
+    r = await run_in_threadpool(lambda: jf_request("GET", "/Artists/AlbumArtists", headers=a.headers, params=params))
+    return Response(r.content, r.status_code, media_type=r.headers.get("content-type"))
+
+
 class RadioBody(BaseModel):
     seed: dict
     recent: list[dict] = []
