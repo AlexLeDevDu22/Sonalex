@@ -133,8 +133,16 @@ def sync() -> dict:
             # Deezer's own cover (the user's, or a nice mosaic), instead of Jellyfin's default.
             jellyfin.fix_playlist_cover(jf_id, source_image_url=p.get("picture"))
         current = [i["Id"] for i in jellyfin.get_jellyfin_playlist_items(jf_id)]
-        target = [jellyfin.get_item_id_from_path(paths[t]) for t in p["tracks"] if t in paths]
-        target = [t for t in dict.fromkeys(target) if t]
+        # Each song once, even when two Deezer tracks are the same file (hard links).
+        target, seen = [], set()
+        for t in p["tracks"]:
+            if t not in paths:
+                continue
+            key = jellyfin.file_key(paths[t]) or paths[t]
+            item_id = None if key in seen else jellyfin.get_item_id_from_path(paths[t])
+            if item_id and item_id not in target:
+                seen.add(key)
+                target.append(item_id)
         for item_id in set(current) - set(target):
             jellyfin.remove_item_from_jellyfin_playlist(jf_id, item_id)
         for item_id in target:

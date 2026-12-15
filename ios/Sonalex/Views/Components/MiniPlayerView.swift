@@ -209,6 +209,8 @@ struct AddToPlaylistSheet: View {
     @State private var loading = true
     @State private var showNew = false
     @State private var newName = ""
+    /// Playlists that already have this song: shown with a check, and not added to again.
+    @State private var already: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -224,16 +226,32 @@ struct AddToPlaylistSheet: View {
                     }
                 }
                 ForEach(RecentSources.shared.sorted(playlists)) { pl in
-                    Button { add(to: pl) } label: {
+                    let added = already.contains(pl.id)
+                    Button {
+                        if added {
+                            ToastCenter.shared.show("Already in “\(pl.title)”", systemImage: "checkmark")
+                        } else {
+                            add(to: pl)
+                        }
+                    } label: {
                         HStack(spacing: 14) {
                             ArtworkView(item: pl, points: 56, cornerRadius: 6).frame(width: 56, height: 56)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(pl.title).foregroundStyle(.primary)
-                                if let n = pl.childCount {
+                                if added {
+                                    Text("Already added").font(.subheadline).foregroundStyle(Color.appAccent)
+                                } else if let n = pl.childCount {
                                     Text(Format.songCount(n)).font(.subheadline).foregroundStyle(.secondary)
                                 }
                             }
+                            Spacer(minLength: 0)
+                            if added {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Color.appAccent)
+                            }
                         }
+                        .opacity(added ? 0.75 : 1)
                     }
                 }
             }
@@ -255,6 +273,11 @@ struct AddToPlaylistSheet: View {
             playlists = (try? await JellyfinClient.shared.items(["IncludeItemTypes": "Playlist", "SortBy": "SortName"],
                                                                  cacheable: false)) ?? []
             loading = false
+        }
+        .task {
+            // A song from the library: where is it already? (the server also refuses repeats).
+            guard item.isSong, !item.isExternal, ServerFeatures.shared.companion else { return }
+            already = (try? await SonalexAPI.shared.playlistsContaining(item.id)) ?? []
         }
     }
 

@@ -1,5 +1,8 @@
 package com.alexgarin.sonalex.ui
 
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -208,10 +211,18 @@ fun ItemMenuSheet(request: MenuRequest, onDismiss: () -> Unit) {
 fun AddToPlaylistSheet(item: Item, onDismiss: () -> Unit) {
     var playlists by remember { mutableStateOf<List<Item>?>(null) }
     var showNew by remember { mutableStateOf(false) }
+    // Playlists that already have this song: shown with a check, and not added to again.
+    var already by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(Unit) {
         playlists = runCatching {
             JellyfinClient.items(mapOf("IncludeItemTypes" to "Playlist", "SortBy" to "SortName"), cacheable = false)
         }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(Unit) {
+        // A song from the library: where is it already? (the server also refuses repeats).
+        if (item.isSong && !item.isExternal && ServerFeatures.companion) {
+            already = runCatching { SonalexApi.playlistsContaining(item.id) }.getOrDefault(emptySet())
+        }
     }
     fun add(playlist: Item) {
         val key = item.externalKey
@@ -245,14 +256,22 @@ fun AddToPlaylistSheet(item: Item, onDismiss: () -> Unit) {
             val list = playlists
             if (list == null) item { LoadingView() }
             else items(RecentSources.sorted(list), key = { it.id }) { pl ->
-                Row(Modifier.fillMaxWidth().rowClickable { add(pl) }.padding(horizontal = 20.dp, vertical = 6.dp),
+                val added = pl.id in already
+                Row(Modifier.fillMaxWidth()
+                    .rowClickable {
+                        if (added) ToastCenter.show("Already in “${pl.displayTitle}”", Sym.check) else add(pl)
+                    }
+                    .alpha(if (added) 0.75f else 1f)
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     ItemArtwork(pl, 56f, Modifier.size(56.dp), cornerRadius = 6.dp)
                     Spacer(Modifier.width(14.dp))
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(pl.displayTitle, style = Type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        pl.childCount?.let { Text(Format.songCount(it), style = Type.subheadline, color = Theme.colors.secondaryLabel) }
+                        if (added) Text("Already added", style = Type.subheadline, color = Accent)
+                        else pl.childCount?.let { Text(Format.songCount(it), style = Type.subheadline, color = Theme.colors.secondaryLabel) }
                     }
+                    if (added) Icon(Icons.Rounded.CheckCircle, null, tint = Accent, modifier = Modifier.size(24.dp))
                 }
             }
         }

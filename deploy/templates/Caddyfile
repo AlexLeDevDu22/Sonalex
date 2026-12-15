@@ -25,6 +25,14 @@
 	handle @artists {
 		reverse_proxy 127.0.0.1:@SERVER_PORT@
 	}
+	# Adding to a playlist: songs already in it are left out (no song twice in a playlist).
+	@playlistadd {
+		path_regexp ^/Playlists/[^/]+/Items$
+		method POST
+	}
+	handle @playlistadd {
+		reverse_proxy 127.0.0.1:@SERVER_PORT@
+	}
 	@server path /sonalex/* /musique/*
 	handle @server {
 		uri strip_prefix /sonalex

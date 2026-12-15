@@ -260,11 +260,32 @@ def delete_jellyfin_playlist(jellyfin_playlist_id: str):
     print(f"[Jellyfin] 🗑 Playlist {jellyfin_playlist_id} supprimée")
 
 
+def file_key(path: str | None):
+    """The song's file (device, inode): two paths hard-linked to one file are the same song."""
+    try:
+        st = os.stat(path)
+        return st.st_dev, st.st_ino
+    except (OSError, TypeError):
+        return None
+
+
+def item_file_key(item_id: str):
+    r = _get(f"{SERVER}/Items", raise_for_status=False, params={"Ids": item_id, "Fields": "Path"})
+    items = r.json().get("Items", []) if r.ok else []
+    return file_key(items[0].get("Path")) if items else None
+
+
 def add_item_to_jellyfin_playlist(jellyfin_playlist_id: str, jellyfin_item_id: str,
                                   skip_if_present: bool = True) -> bool:
-    """Ajoute un item audio à une playlist Jellyfin (sans créer de doublon par défaut)."""
-    if skip_if_present and any(i["Id"] == jellyfin_item_id for i in get_jellyfin_playlist_items(jellyfin_playlist_id)):
-        return True
+    """Ajoute un item audio à une playlist Jellyfin (sans créer de doublon par défaut : ni le même
+    item, ni une autre copie du même fichier)."""
+    if skip_if_present:
+        items = get_jellyfin_playlist_items(jellyfin_playlist_id)
+        if any(i["Id"] == jellyfin_item_id for i in items):
+            return True
+        key = item_file_key(jellyfin_item_id)
+        if key and any(file_key(i.get("Path")) == key for i in items):
+            return True
     r = _post(
         f"{SERVER}/Playlists/{jellyfin_playlist_id}/Items",
         raise_for_status=False,

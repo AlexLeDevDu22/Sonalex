@@ -43,8 +43,10 @@ def save(key: str, favorite: bool, playlist_id: str | None, user_headers: dict, 
     if favorite:
         jf_request("POST", f"/UserFavoriteItems/{item_id}", headers=user_headers, params={"userId": user_id})
     if playlist_id:
-        jf_request("POST", f"/Playlists/{playlist_id}/Items", headers=user_headers,
-                   params={"ids": item_id, "userId": user_id})
+        from . import playlist_guard
+        if playlist_guard.new_ids(playlist_id, [item_id], user_headers, user_id):
+            jf_request("POST", f"/Playlists/{playlist_id}/Items", headers=user_headers,
+                       params={"ids": item_id, "userId": user_id})
 
     r = jf_request("GET", f"/Items/{item_id}", headers=user_headers, params={"userId": user_id})
     r.raise_for_status()

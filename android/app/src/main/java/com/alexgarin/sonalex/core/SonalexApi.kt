@@ -325,6 +325,13 @@ object SonalexApi {
         return url.newBuilder().addQueryParameter("ApiKey", t).build().toString()
     }
 
+    @kotlinx.serialization.Serializable
+    data class PlaylistsContaining(val playlistIds: List<String> = emptyList())
+
+    /** The user's playlists that already have this song (a friend's copy of it counts too). */
+    suspend fun playlistsContaining(itemId: String): Set<String> =
+        fetch<PlaylistsContaining>("/api/me/playlists/containing/$itemId", timeout = 30.0).playlistIds.toSet()
+
     /**
      * Tells the server a playlist changed so it updates Spotify right away. Fire-and-forget: never
      * fails the edit (the server also catches up every 5 min and at night).

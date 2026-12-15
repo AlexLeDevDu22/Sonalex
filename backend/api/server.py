@@ -278,6 +278,43 @@ async def album_artists_passthrough(request: Request, a: Auth = Depends(auth)):
     return Response(r.content, r.status_code, media_type=r.headers.get("content-type"))
 
 
+@app.post("/Playlists/{playlist_id}/Items")
+async def playlist_add_passthrough(playlist_id: str, request: Request, a: Auth = Depends(auth)):
+    """Caddy sends the apps' "add to playlist" here: songs already in the playlist (the same item, or
+    a copy of the same file) are left out, so a song is never in a playlist twice."""
+    from . import playlist_guard
+    from .library import jf_request
+    q = dict(request.query_params)
+    ids_key = next((k for k in q if k.lower() == "ids"), None)
+    ids = [i for i in (q.get(ids_key) or "").split(",") if i] if ids_key else []
+
+    def work():
+        try:
+            keep = playlist_guard.new_ids(playlist_id, ids, a.headers, a.user_id) if ids else ids
+        except Exception as e:
+            print("[playlist] duplicate check failed, adding as asked:", repr(e))
+            keep = ids
+        skipped = len(ids) - len(keep)
+        if ids and not keep:
+            return Response(status_code=204, headers={"X-Sonalex-Skipped": str(skipped)})
+        params = {**q, ids_key: ",".join(keep)} if ids_key else q
+        r = jf_request("POST", f"/Playlists/{playlist_id}/Items", headers=a.headers, params=params)
+        if skipped:
+            print(f"[playlist] {playlist_id}: {skipped} already there, not added again")
+        return Response(r.content, r.status_code, media_type=r.headers.get("content-type"),
+                        headers={"X-Sonalex-Skipped": str(skipped)})
+
+    return await run_in_threadpool(work)
+
+
+@app.get("/api/me/playlists/containing/{item_id}")
+async def playlists_containing(item_id: str, a: Auth = Depends(auth)):
+    """The user's playlists that already have this song (for the "Add to a Playlist" sheet)."""
+    from . import playlist_guard
+    ids = await run_in_threadpool(playlist_guard.containing, item_id, a.headers, a.user_id)
+    return {"playlistIds": ids}
+
+
 class RadioBody(BaseModel):
     seed: dict
     recent: list[dict] = []

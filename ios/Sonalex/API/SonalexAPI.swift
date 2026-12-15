@@ -363,6 +363,13 @@ final class SonalexAPI {
         return c.url
     }
 
+    /// The user's playlists that already have this song (a friend's copy of it counts too).
+    func playlistsContaining(_ itemId: String) async throws -> Set<String> {
+        struct Answer: Decodable { var playlistIds: [String] }
+        let r: Answer = try await fetch("/api/me/playlists/containing/\(itemId)", timeout: 30)
+        return Set(r.playlistIds)
+    }
+
     /// Tells the Pi a playlist changed so it updates Spotify right away. Fire-and-forget: returns
     /// immediately, never fails the edit (the Pi also catches up every 5 min and at night).
     func syncPlaylist(_ jellyfinPlaylistId: String) {
