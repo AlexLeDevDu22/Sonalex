@@ -430,8 +430,10 @@ def path_for_key(key: str, wait: bool = False) -> str | None:
     `wait`: for an online song, wait for (or start) its download."""
     if key.startswith(("sp:", "dz:")):
         import library_index
+        from .library import on_server
 
-        local = library_index.find_key(key)  # someone on the server has it
+        # Someone on the server has it (maybe under another id): never YouTube then.
+        local = on_server(key) if wait else library_index.find_song(key)
         if local:
             return local
         from .streamer import STREAMER

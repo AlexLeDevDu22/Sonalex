@@ -12,7 +12,7 @@ The filing itself runs for the user in a process of their own (user_jobs.py save
 
 import threading
 
-from .library import LIBRARY, jf_request
+from .library import LIBRARY, jf_request, on_server
 from .streamer import STREAMER
 
 _save_lock = threading.Lock()
@@ -20,12 +20,11 @@ _save_lock = threading.Lock()
 
 def save(key: str, favorite: bool, playlist_id: str | None, user_headers: dict, user_id: str) -> dict:
     import accounts
-    import library_index
     from user_jobs import run
 
     account = accounts.user(user_id)
     # Not on the server yet: the streamed file (downloaded while it played) is what gets kept.
-    source = "-" if library_index.find_key(key) else str(STREAMER.wait_done(key).path)
+    source = "-" if on_server(key) else str(STREAMER.wait_done(key).path)
     with _save_lock:  # one at a time: Jellyfin indexes them one after the other anyway
         result = run(account["slug"] if account else None, "save", key, source, timeout=900)
     if result.get("error"):

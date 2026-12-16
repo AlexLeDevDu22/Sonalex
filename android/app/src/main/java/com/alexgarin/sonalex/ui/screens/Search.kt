@@ -96,7 +96,12 @@ fun SearchScreen() {
     LaunchedEffect(query, source, nonce) {
         val term = query.trim()
         if (term.isEmpty()) { results = JellyfinClient.SearchResults(); return@LaunchedEffect }
+        // A new search: the previous results go at once and the loader shows until the new ones
+        // arrive, so it's clear the server is working (the online catalog can take a few seconds).
         searching = true
+        onlineError = null
+        online = OnlineSearch()
+        results = JellyfinClient.SearchResults()
         delay(280)
         if (searchesOnline) {
             try {

@@ -71,6 +71,7 @@ class Library:
         self._tables: dict[str, Tracks] = {}
         self._path_to_item: dict[str, str] = {}
         self._index_time = 0.0
+        self._index_lock = threading.Lock()
 
     # -- tracks.json -------------------------------------------------------
 
@@ -95,19 +96,31 @@ class Library:
     def _reload_index(self, force: bool = False):
         if not force and time.time() - self._index_time < 300:
             return
-        r = jf_request("GET", "/Items", admin=True, params={
-            "Recursive": "true", "IncludeItemTypes": "Audio", "Fields": "Path", "Limit": 100000,
-        })
-        r.raise_for_status()
-        self._path_to_item = {Path(i["Path"]).as_posix(): i["Id"] for i in r.json().get("Items", []) if i.get("Path")}
-        self._index_time = time.time()
+        # ~12 s for a few thousand songs: fetched outside self._lock, so tracks() never waits on it.
+        with self._index_lock:
+            if not force and time.time() - self._index_time < 300:
+                return
+            r = jf_request("GET", "/Items", admin=True, params={
+                "Recursive": "true", "IncludeItemTypes": "Audio", "Fields": "Path", "Limit": 100000,
+            })
+            r.raise_for_status()
+            self._path_to_item = {Path(i["Path"]).as_posix(): i["Id"]
+                                  for i in r.json().get("Items", []) if i.get("Path")}
+            self._index_time = time.time()
 
     def refresh(self, force_index: bool = False):
-        with self._lock:
+        """Keeps the path → item index fresh. A stale one is refreshed in the background (a search
+        doesn't wait ~12 s for it); only the very first one, or a forced one, is waited for."""
+        def reload(force: bool):
             try:
-                self._reload_index(force=force_index)
+                self._reload_index(force=force)
             except Exception as e:  # Jellyfin briefly unavailable: keep the old index
                 print("[library] index refresh failed:", e)
+
+        if force_index or not self._path_to_item:
+            reload(force_index)
+        elif time.time() - self._index_time >= 300 and not self._index_lock.locked():
+            threading.Thread(target=reload, args=(False,), daemon=True).start()
 
     # -- Lookups ------------------------------------------------------------
 
@@ -139,7 +152,9 @@ class Library:
             item_id = self.item_id_for_sid(table, sid) if sid else None
             if item_id:
                 wanted.setdefault(item_id, []).append(t)
-            elif t.get("key") and library_index.find_key(t["key"]):
+            elif t.get("key") and library_index.find_song(
+                    t["key"], t.get("title"), t["artists"][0]["name"] if t.get("artists") else None,
+                    t.get("durationMs")):
                 t["onServer"] = True
         if not wanted:
             return tracks
@@ -212,6 +227,21 @@ class Library:
         except Exception as e:
             print("[library] full refresh failed:", e)
 
+    def _newest_item_at(self, norm: str) -> str | None:
+        """The item filed at this path among the songs Jellyfin added last (a quick query, not the
+        ~12 s full index); it's then put in the index."""
+        try:
+            r = jf_request("GET", "/Items", admin=True, params={
+                "Recursive": "true", "IncludeItemTypes": "Audio", "Fields": "Path",
+                "SortBy": "DateCreated", "SortOrder": "Descending", "Limit": 300})
+            for i in r.json().get("Items", []) if r.ok else []:
+                if i.get("Path") and Path(i["Path"]).as_posix() == norm:
+                    self._path_to_item[norm] = i["Id"]
+                    return i["Id"]
+        except Exception:
+            pass
+        return None
+
     def wait_for_item(self, path: str, timeout: float = 120) -> str | None:
         """After writing a file into the library, waits until Jellyfin has indexed it (with metadata)."""
         norm = Path(path).as_posix()
@@ -219,12 +249,7 @@ class Library:
         library_refreshed = False
         full_scanned = False
         while time.time() - start < timeout:
-            with self._lock:
-                try:
-                    self._reload_index(force=True)
-                except Exception:
-                    pass
-                item = self._path_to_item.get(norm)
+            item = self._path_to_item.get(norm) or self._newest_item_at(norm)
             if item:
                 # Indexed: give the metadata probe a moment to fill duration / album.
                 for _ in range(20):
@@ -248,3 +273,21 @@ class Library:
 
 
 LIBRARY = Library()
+
+
+def on_server(key: str) -> str | None:
+    """File of an online song if anyone on the server has it, even under another id (a Deezer
+    version, another release): then it plays and saves from that file, never from YouTube."""
+    import library_index
+
+    path = library_index.find_song(key)
+    if path:
+        return path
+    try:
+        from . import catalog
+        meta = catalog.track_meta(key)
+    except Exception:
+        return None
+    return library_index.find_song(key, meta.get("title"),
+                                   meta["artists"][0]["name"] if meta.get("artists") else None,
+                                   meta.get("durationMs"))

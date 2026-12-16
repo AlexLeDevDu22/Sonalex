@@ -277,7 +277,12 @@ struct SearchView: View {
             results = .init()
             return
         }
+        // A new search: the previous results go at once and the loader shows until the new ones
+        // arrive, so it's clear the server is working (the online catalog can take a few seconds).
         searching = true
+        onlineError = nil
+        online = OnlineSearch()
+        results = .init()
         try? await Task.sleep(for: .milliseconds(280))
         guard !Task.isCancelled else { return }
         if searchesOnline {

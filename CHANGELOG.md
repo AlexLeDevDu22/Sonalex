@@ -3,6 +3,53 @@
 Store release notes live in [`docs/app-store/releases/`](docs/app-store/releases/).
 Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/project.yml`.
 
+## 1.4 (build 5) — Android app, friends' songs everywhere, no duplicates, steadier online music
+Android
+- **A native Android app**, a clone of the iOS one (Kotlin + Jetpack Compose + Media3), **free software
+  only, no Google services**: runs on de-Googled phones (GrapheneOS…) from Android 7, ready for
+  F-Droid. Same screens and features as iOS (Home, New, Library, Search, album / artist / playlist
+  pages, Now Playing with lyrics and queue, friends, sharing, custom covers, downloads, offline mode,
+  Connect hand-off with iOS devices, Android Auto browsing) — all but the Ambilight effect.
+- Every change below ships on **both iOS and Android**.
+
+Friends' songs
+- **A song a friend already has is never fetched from YouTube again**: search, streaming, saving and
+  mixes now recognise it even under another id (its Deezer version, another album's release) by
+  title + artist + duration, and play it straight from their file. Saving it is instant (a shared
+  file on disk, stored once for everyone).
+- **Favorite any song from a friend's shared playlist** — it used to fail with a 404. Each person
+  keeps their own favorites; the song is linked into your library (no second copy). Works even from
+  older app builds (the server handles it).
+- **Home → "Listening Now"**: the friends shelf only shows friends playing something right now,
+  refreshed every 30 s, and hides when nobody is listening.
+
+Playlists
+- **No song twice in a playlist**: existing duplicates were removed (first place kept), and adding
+  a song that's already there — or a friend's copy of it — is refused by the server, for every app
+  version and for the Deezer / Spotify syncs.
+- **Add to a Playlist shows ✓ "Already added"** on the playlists that have the song; tapping one just
+  says "Already in …".
+
+Search & Home
+- **Search shows a loader at once**: typing a new search clears the previous results and shows the
+  spinner until the new ones arrive.
+- **Faster online search**: the server no longer rebuilds its ~12 s library index in the middle of a
+  search (it refreshes in the background), and saving an online song no longer waits on it either.
+- **Song of the moment counts real listens** only (≥ 30 s or half the song, once per 10 min, recent
+  listens weigh more, a newly added song gets a boost) — no more spam-clicks or skipped songs.
+- **The Artists list loads again** (and its search): Jellyfin took ~25 s to count each artist's
+  albums, past the apps' timeout; the count is no longer asked for.
+
+Online music (YouTube)
+- **YouTube sign-in for the server**: cookies uploaded to `/srv/sonalex/secrets/youtube-cookies.txt`
+  are used by yt-dlp (on a working copy, so the login survives), with yt-dlp 2026.12.6 and the Deno
+  runtime it now needs.
+- **Gentler on YouTube**: after a bot check the server pauses YouTube for 20 min instead of hammering
+  it, background downloads are spaced 20 s apart, and fewer retries per song.
+
+Fixes (Android)
+- Sheets open fully expanded, the keyboard hides after sign-in, transparent navigation bar, lyrics fade.
+
 ## 1.3 (build 4) — Playlist sharing, web sign-up & away-from-home playback
 Playlist sharing (same server)
 - **Share a playlist with other people on the server**, each **view-only** or allowed to **edit**;

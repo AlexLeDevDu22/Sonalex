@@ -62,23 +62,68 @@ def _entries() -> list[tuple[str, dict]]:
     return out
 
 
+_index_cache: tuple[tuple, dict] | None = None
+_aliases: dict[str, str] = {}  # online key → file of the same song found by title/artist (this process)
+
+
+def _index() -> dict:
+    """by_key / by_isrc / by_sig lookups over every library, rebuilt when a tracks.json changes."""
+    global _index_cache
+    entries = _entries()
+    with _lock:
+        stamp = tuple(sorted((p, t[0]) for p, t in _tables.items()))
+        if _index_cache and _index_cache[0] == stamp:
+            return _index_cache[1]
+    by_key, by_isrc, by_sig = {}, {}, {}
+    for k, entry in entries:
+        path = entry.get("path")
+        if not path:
+            continue
+        by_key.setdefault(k, []).append(path)
+        if entry.get("isrc"):
+            by_isrc.setdefault(entry["isrc"], []).append(path)
+        by_sig.setdefault(signature(entry.get("title"), entry.get("artist")), []).append(
+            (entry.get("duration_ms"), path))
+    index = {"key": by_key, "isrc": by_isrc, "sig": by_sig}
+    with _lock:
+        _index_cache = (stamp, index)
+    return index
+
+
 def find_file(key: str | None = None, isrc: str | None = None, title: str | None = None,
               artist: str | None = None, duration_ms: int | None = None, exclude: str | None = None) -> str | None:
-    """A file on the server holding this song (None if nobody has it). `exclude`: a path to skip."""
-    by_sig = signature(title, artist) if title else None
-    fallback = None
-    for k, entry in _entries():
-        path = entry.get("path")
-        if not path or path == exclude:
-            continue
-        if (key and k == key) or (isrc and entry.get("isrc") == isrc):
-            if os.path.exists(path):
+    """A file on the server holding this song (None if nobody has it). `exclude`: a path to skip.
+    Same Spotify / Deezer id or ISRC first, else same title + main artist (± 3 s)."""
+    index = _index()
+    for table, value in (("key", key), ("isrc", isrc)):
+        for path in index[table].get(value, []) if value else []:
+            if path != exclude and os.path.exists(path):
                 return path
-        elif by_sig and fallback is None and signature(entry.get("title"), entry.get("artist")) == by_sig:
-            known = entry.get("duration_ms")
-            if (not duration_ms or not known or abs(known - duration_ms) <= 3000) and os.path.exists(path):
-                fallback = path
-    return fallback
+    if title:
+        for known, path in index["sig"].get(signature(title, artist), []):
+            if path != exclude and (not duration_ms or not known or abs(known - duration_ms) <= 3000) \
+                    and os.path.exists(path):
+                return path
+    return None
+
+
+def find_song(key: str, title: str | None = None, artist: str | None = None,
+              duration_ms: int | None = None) -> str | None:
+    """File of an online song if anyone on the server has it — by its id, or the same song under
+    another id (a Deezer version, another album's release) by title + artist + duration. A match
+    is remembered, so streaming / saving the key later finds the same file without a lookup."""
+    path = find_key(key)
+    if path:
+        return path
+    alias = _aliases.get(key)
+    if alias and os.path.exists(alias):
+        return alias
+    if title:
+        path = find_file(title=title, artist=artist, duration_ms=duration_ms)
+        if path:
+            _aliases[key] = path
+            return path
+    return None
 
 
 def key_for_path(path: str) -> str | None:
@@ -102,10 +147,11 @@ def key_for_path(path: str) -> str | None:
 
 def find_key(key: str) -> str | None:
     """File of an online song key ("sp:<id>" / "dz:<id>") if someone on the server has it."""
-    if key.startswith("sp:"):
-        return find_file(key=key[3:])
-    if key.startswith("dz:"):
-        return find_file(key=key)
+    index = _index()
+    for k in ((key[3:],) if key.startswith("sp:") else (key,) if key.startswith("dz:") else ()):
+        for path in index["key"].get(k, []):
+            if os.path.exists(path):
+                return path
     return None
 
 

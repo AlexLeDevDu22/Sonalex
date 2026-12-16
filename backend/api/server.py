@@ -161,9 +161,9 @@ async def stream(key: str, request: Request, a: Auth = Depends(online)):
 
 
 def _on_server(key: str) -> Path | None:
-    import library_index
+    from .library import on_server
 
-    path = library_index.find_key(key)
+    path = on_server(key)
     return Path(path) if path else None
 
 
