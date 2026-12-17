@@ -487,6 +487,9 @@ struct MusicServiceView: View {
     @State private var visible = true
     @State private var onlyLiked = true
     @State private var altServer = ""
+    #if targetEnvironment(macCatalyst)
+    @AppStorage(MacPlayerSettings.lockScreenKey) private var lockScreenPlayer = true
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -561,6 +564,15 @@ struct MusicServiceView: View {
                 } footer: {
                     Text("Used automatically when the main address can't be reached on a network that blocks it (some train or hotel Wi-Fi). Enter a direct address that still works there — usually your server's IP, e.g. http://123.45.67.89:8096. The app switches to it until you change network, then goes back on its own.")
                 }
+                #if targetEnvironment(macCatalyst)
+                Section {
+                    Toggle("Lock Screen Player", isOn: $lockScreenPlayer)
+                } header: {
+                    Text("This Mac")
+                } footer: {
+                    Text("When the Mac is locked, what's playing — here or on your iPhone — fills the lock screen: the cover, the title, a visualizer that moves with the music, the controls and where it plays. The clock and the password stay where they are.")
+                }
+                #endif
             }
             .disabled(working)
             .navigationTitle("Music Service")

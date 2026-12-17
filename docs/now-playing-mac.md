@@ -242,3 +242,20 @@ final class SonalexSource {
 > 5. Give Sonalex priority when `isPlaying` is `true`; otherwise go back to the previous source
 >    (Spotify). Treat the source as gone if `updatedAt` is more than 10 s old while playing.
 > Follow Atoll's existing architecture (same protocol and same interface as the Spotify controller).
+
+## Menu bar icon & lock screen player
+
+The AppKit plug-in `SonalexMenuBar.bundle` (Mac Catalyst can't reach AppKit itself) owns:
+
+- **the menu bar icon**, shown only while the app has no open window (closed with the red button,
+  not quit): popover player, devices (Connect), Open / Quit;
+- **the lock screen player** (`SonalexMenuBar/LockScreenPlayer.swift`): on
+  `com.apple.screenIsLocked` it puts two borderless panels into a SkyLight space at level 400
+  (above the lock screen, like Atoll / SkyLightWindow) — a full-screen "stage" that ignores the
+  mouse (backdrop, cover, visualizer, text) and a small panel with the controls and devices. They
+  are non-activating and never key, so the password field keeps the keyboard. Removed on
+  `com.apple.screenIsUnlocked`. Setting: `UserDefaults` `mac.lockScreenPlayer` (default on).
+  The visualizer reads `AmbilightAudioSink.bands` (this Mac's audio tap, or the bands the playing
+  iPhone sends through Connect) once per frame; with no live bands it drifts gently while playing.
+  SkyLight is private API, loaded with `dlsym`: if a macOS release drops a symbol, the player just
+  doesn't show. Keep it out of a Mac App Store submission.

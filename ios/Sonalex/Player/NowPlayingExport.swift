@@ -165,19 +165,32 @@ final class MenuBarController {
         bridge.start { command in
             DispatchQueue.main.async { MainActor.assumeIsolated { MenuBarController.shared.handle(command) } }
         }
+        // The lock screen visualizer: this Mac's audio, or the playing device's through Connect.
+        bridge.setBandsProvider {
+            (AmbilightAudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
+        }
         let player = PlayerManager.shared
         update(track: player.current, isPlaying: player.isPlaying, elapsed: player.currentTime, duration: player.duration)
     }
 
     func update(track: Item?, isPlaying: Bool, elapsed: Double, duration: Double) {
         guard let bridge else { return }
+        let connect = ConnectManager.shared
         bridge.update([
             "title": track?.title ?? "",
             "artist": track?.artistLine ?? "",
-            "artworkURL": JellyfinClient.shared.artURL(track, points: 200)?.absoluteString ?? "",
+            "album": track?.album ?? "",
+            // Big enough for the lock screen player (the menu bar popover scales it down).
+            "artworkURL": JellyfinClient.shared.artURL(track, points: 600)?.absoluteString ?? "",
             "isPlaying": isPlaying,
             "elapsed": elapsed,
             "duration": duration,
+            // Where it can play (Connect): the popover, the menu and the lock screen move the music.
+            "devices": connect.connected ? connect.devices.map { d -> [String: Any] in
+                ["id": d.id, "name": d.name, "kind": d.kind,
+                 "isPlaying": d.id == (connect.activeId ?? (track != nil ? connect.myId : "")),
+                 "isThisDevice": d.id == connect.myId]
+            } : [],
         ])
     }
 

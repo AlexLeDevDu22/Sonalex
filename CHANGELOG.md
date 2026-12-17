@@ -47,6 +47,20 @@ Online music (YouTube)
 - **Gentler on YouTube**: after a bot check the server pauses YouTube for 20 min instead of hammering
   it, background downloads are spaced 20 s apart, and fewer retries per song.
 
+Mac
+- **Menu bar icon when the window is closed**: close Sonalex's window (not ⌘Q) and a ♪ appears in
+  the menu bar — the app keeps running, the music goes on and Atoll stays connected. Click it for
+  the cover, ⏮ ⏯ ⏭, the progress and **where it plays** (move the music from the iPhone to this
+  Mac in one tap); right-click for a menu (Play On ▸, Open Sonalex, Quit). It goes away as soon as
+  the window is back.
+- **Lock screen player**: when the Mac locks, what's playing — on the Mac or on the iPhone — fills
+  the middle of the lock screen: the big cover that breathes with the bass and ripples on beats,
+  the title / artist / album, a spectrum and flowing light in the cover's colors driven by the
+  live sound, the progress, ⏮ ⏯ ⏭ and the devices to play on. The clock and the password stay
+  clear and the keyboard stays on the password. On by default; Music Service → This Mac → **Lock
+  Screen Player**. (Uses a private macOS API, like Atoll: only in the Mac app installed from Xcode — Debug —, left out of Release archives for the Mac App Store.)
+- `sonalex://` links from Atoll are taken without opening a window again (only `musique://` was).
+
 Fixes (Android)
 - Sheets open fully expanded, the keyboard hides after sign-in, transparent navigation bar, lyrics fade.
 

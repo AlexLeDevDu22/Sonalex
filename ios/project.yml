@@ -126,3 +126,8 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         SKIP_INSTALL: YES
+      configs:
+        # The lock screen player uses private SkyLight API: in the builds installed from Xcode
+        # (Debug), never in a Release archive for the Mac App Store.
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG SONALEX_LOCK_SCREEN"
