@@ -101,6 +101,7 @@ final class LockScreenPlayer {
     }
 
     private func didLock() {
+        send("diag:locked")
         locked = true
         model.lockScreenAsleep = false
         show()
@@ -112,8 +113,18 @@ final class LockScreenPlayer {
     }
 
     private func show() {
-        guard locked, stage == nil, MacPlayerSettings.lockScreenEnabled, !model.title.isEmpty,
-              let space = LockScreenSpace.shared, let screen = NSScreen.screens.first else { return }
+        guard locked, stage == nil else { return }
+        // Why it doesn't show goes to the Pi's player-debug.log (nothing to see on a locked Mac).
+        guard MacPlayerSettings.lockScreenEnabled else { return send("diag:lockScreen off in settings") }
+        guard !model.title.isEmpty else { return send("diag:lockScreen nothing playing") }
+        guard let space = LockScreenSpace.shared else {
+            #if SONALEX_LOCK_SCREEN
+            return send("diag:lockScreen SkyLight unavailable")
+            #else
+            return send("diag:lockScreen not in this build (Release)")
+            #endif
+        }
+        guard let screen = NSScreen.screens.first else { return send("diag:lockScreen no screen") }
         let layout = LockLayout(size: screen.frame.size)
 
         let stage = LockScreenWindow(frame: screen.frame, interactive: false)
@@ -132,6 +143,7 @@ final class LockScreenPlayer {
             space.adopt(window)
             window.orderFrontRegardless()
         }
+        send("diag:lockScreen shown")
         self.stage = stage
         self.controls = controls
         NSAnimationContext.runAnimationGroup { context in

@@ -153,14 +153,8 @@ final class MenuBarController {
     private var bridge: MenuBarBridge?
 
     func start() {
-        guard bridge == nil,
-              let url = Bundle.main.builtInPlugInsURL?.appendingPathComponent("SonalexMenuBar.bundle"),
-              let bundle = Bundle(url: url), bundle.load(),
-              let cls = bundle.principalClass as? NSObject.Type,
-              let bridge = cls.init() as? MenuBarBridge else {
-            PlayerDiagnostics.log("menuBarUnavailable", [:])
-            return
-        }
+        guard bridge == nil else { return }
+        guard let bridge = loadPlugin() else { return }
         self.bridge = bridge
         bridge.start { command in
             DispatchQueue.main.async { MainActor.assumeIsolated { MenuBarController.shared.handle(command) } }
@@ -171,6 +165,42 @@ final class MenuBarController {
         }
         let player = PlayerManager.shared
         update(track: player.current, isPlaying: player.isPlaying, elapsed: player.currentTime, duration: player.duration)
+    }
+
+    /// Loads SonalexMenuBar.bundle; every way it can fail is reported to the Pi (player-debug.log),
+    /// because nothing shows on the Mac when it does.
+    private func loadPlugin() -> MenuBarBridge? {
+        func fail(_ step: String, _ info: [String: Any] = [:]) -> MenuBarBridge? {
+            var info = info
+            info["step"] = step
+            let plugins = Bundle.main.builtInPlugInsURL
+            info["pluginsDir"] = plugins?.path ?? "nil"
+            info["pluginsContent"] = plugins.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? []
+            PlayerDiagnostics.log("menuBarUnavailable", info)
+            return nil
+        }
+        guard let url = Bundle.main.builtInPlugInsURL?.appendingPathComponent("SonalexMenuBar.bundle") else {
+            return fail("noPlugInsURL")
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return fail("bundleMissing") }
+        guard let bundle = Bundle(url: url) else { return fail("bundleUnreadable") }
+        do { try bundle.loadAndReturnError() } catch {
+            let ns = error as NSError
+            return fail("loadFailed", ["error": ns.localizedDescription, "code": ns.code,
+                                       "debug": (ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? "",
+                                       "underlying": (ns.userInfo[NSUnderlyingErrorKey] as? NSError)?.description ?? ""])
+        }
+        guard let anyCls = bundle.principalClass else {
+            return fail("noPrincipalClass", ["declared": bundle.infoDictionary?["NSPrincipalClass"] as? String ?? ""])
+        }
+        guard let cls = anyCls as? NSObject.Type else { return fail("notNSObject", ["class": NSStringFromClass(anyCls)]) }
+        let object = cls.init()
+        guard let bridge = object as? MenuBarBridge else {
+            return fail("notABridge", ["class": NSStringFromClass(anyCls),
+                                       "conformsByName": NSProtocolFromString("SonalexMenuBarBridge").map { object.conforms(to: $0) } ?? false])
+        }
+        PlayerDiagnostics.log("menuBarLoaded", [:])
+        return bridge
     }
 
     func update(track: Item?, isPlaying: Bool, elapsed: Double, duration: Double) {
@@ -195,7 +225,10 @@ final class MenuBarController {
     }
 
     private func handle(_ command: String) {
-        if command == "window" {
+        if command.hasPrefix("diag:") {
+            // The plug-in's own reports (lock screen…), to the Pi like the rest.
+            PlayerDiagnostics.log("menuBarPlugin", ["what": String(command.dropFirst(5))])
+        } else if command == "window" {
             showWindow()
         } else if command.hasPrefix("sonalex://") || command.hasPrefix("musique://"), let url = URL(string: command) {
             // A link from another app (Atoll…): "open" shows the app, the rest runs windowless.
