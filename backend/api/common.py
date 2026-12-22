@@ -105,6 +105,15 @@ class TTLCache:
                     self._data.pop(k, None)
             self._data[key] = (time.time() + self.ttl, value)
 
+    def pop(self, key, default=None):
+        with self._lock:
+            hit = self._data.pop(key, None)
+        return hit[1] if hit else default
+
+    def clear(self):
+        with self._lock:
+            self._data.clear()
+
 
 class JsonStore:
     """A dict persisted to a JSON file (e.g. Deezer → Spotify matches)."""

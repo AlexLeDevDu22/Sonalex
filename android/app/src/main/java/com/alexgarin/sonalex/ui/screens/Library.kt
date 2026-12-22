@@ -44,6 +44,8 @@ import com.alexgarin.sonalex.core.App
 import com.alexgarin.sonalex.core.Format
 import com.alexgarin.sonalex.core.Item
 import com.alexgarin.sonalex.core.ItemsResult
+import com.alexgarin.sonalex.core.PlaylistStore
+import com.alexgarin.sonalex.core.matches
 import com.alexgarin.sonalex.core.JellyfinClient
 import com.alexgarin.sonalex.core.LibrarySync
 import com.alexgarin.sonalex.core.PlaylistSharing
@@ -208,15 +210,12 @@ fun LibraryScreen() {
 
 @Composable
 fun PlaylistsScreen() {
-    var playlists by remember { mutableStateOf<List<Item>?>(null) }
+    // At once from the cache (offline too), then fresh: no waiting on the network.
+    val playlists = if (PlaylistStore.loaded) PlaylistStore.playlists else null
     var showNew by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Item?>(null) }
     val scope = rememberCoroutineScope()
-    suspend fun load() {
-        playlists = runCatching {
-            JellyfinClient.items(mapOf("IncludeItemTypes" to "Playlist", "SortBy" to "DateCreated,SortName", "SortOrder" to "Descending"), cacheable = false)
-        }.getOrNull() ?: playlists ?: emptyList()
-    }
+    suspend fun load() = PlaylistStore.refresh(force = true)
     LaunchedEffect(LibrarySync.version) { load() }
     RootPage("Playlists", back = true, onRefresh = { LibrarySync.refreshAll(); load() }) {
         item("new") {
@@ -231,8 +230,9 @@ fun PlaylistsScreen() {
         val list = playlists
         if (list == null) item { LoadingView() }
         else {
-            // Yours first (most recently played on top), then the ones friends shared with you.
-            val sorted = RecentSources.sorted(list)
+            // Yours first (most recently used on any device on top), then the ones friends shared.
+            PlaylistStore.version
+            val sorted = PlaylistStore.sortedByUse(list)
             val organized = sorted.filter { PlaylistSharing.isMine(it.id) } + sorted.filter { !PlaylistSharing.isMine(it.id) }
             items(organized, key = { it.id }) { pl ->
                 val shared = PlaylistSharing.sharedBy(pl.id)
@@ -260,8 +260,7 @@ fun PlaylistsScreen() {
         ConfirmDialog("Delete “${pl.displayTitle}”?", "Delete Playlist", onDismiss = { toDelete = null }) {
             scope.launch {
                 try {
-                    JellyfinClient.deleteItem(pl.id)
-                    playlists = playlists?.filter { it.id != pl.id }
+                    JellyfinClient.deleteItem(pl.id)  // also takes it out of PlaylistStore
                 } catch (e: Exception) {
                     ToastCenter.error(e)
                 }
@@ -278,7 +277,7 @@ fun ArtistsScreen() {
     var filter by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(LibrarySync.version) { runCatching { JellyfinClient.albumArtists() }.getOrNull()?.let { artists = it } ?: run { if (artists == null) artists = emptyList() } }
     val sections = remember(artists, filter) {
-        val list = (artists ?: emptyList()).let { a -> if (filter.isEmpty()) a else a.filter { it.title.contains(filter, ignoreCase = true) } }
+        val list = (artists ?: emptyList()).let { a -> if (filter.isEmpty()) a else a.filter { it.matches(filter) } }
         list.groupBy { item ->
             val first = item.title.folded().take(1).uppercase()
             if (first.firstOrNull()?.isLetter() == true) first else "#"

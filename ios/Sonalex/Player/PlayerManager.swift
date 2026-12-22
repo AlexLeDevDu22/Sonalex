@@ -173,6 +173,16 @@ final class PlayerManager {
     @ObservationIgnored private var pausedForOffline: (wasPlaying: Bool, at: Double)?
     /// The whole queue while it's cut down to the songs on the device (offline): back when online.
     @ObservationIgnored private var offlineStash: [QueueEntry]?
+    /// No usable network for a song that isn't on the device: playback waits at the very same spot
+    /// (paused, a spinner, "No Connection") and picks up by itself once the server answers —
+    /// it never skips to other songs or jumps elsewhere in the song.
+    private(set) var waitingForNetwork = false
+    /// The "No Connection" alert is up.
+    var networkAlert = false
+    @ObservationIgnored private var networkWait: Task<Void, Never>?
+    @ObservationIgnored private var decidingFailure = false
+    /// The alert was shown for this outage (not again while retrying on a shaky network).
+    @ObservationIgnored private var alertedOutage = false
     /// Unstable network, and the list has songs not on the device: what to do (asked in an alert).
     var offlineChoice: OfflineChoice?
     /// The last answer to that question, reused for 15 minutes (asked once, not on every tap).
@@ -617,7 +627,10 @@ final class PlayerManager {
             player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
 
-        guard wantsToPlay, !isScrubbing, let entry = currentEntry else { stall = nil; return }
+        guard wantsToPlay, !isScrubbing, !decidingFailure, !waitingForNetwork, let entry = currentEntry else {
+            stall = nil
+            return
+        }
         let position: Double?
         if let loaded = loadedItem, player.currentItem === loaded {
             let t = player.currentTime().seconds
@@ -652,12 +665,26 @@ final class PlayerManager {
                                           "status": player.timeControlStatus.rawValue,
                                           "waiting": player.reasonForWaitingToPlay?.rawValue ?? "",
                                           "itemStatus": loadedItem?.status.rawValue ?? -1])
+        let streamed = !isPlayableOffline(entry.track)
         if s.strikes == 1 {
+            if streamed && Connectivity.shared.isOffline {
+                stall = nil
+                return waitForNetwork(reason: "stalled offline", wasPlaying: true, at: currentTime)
+            }
             if mixEngine.active { engineUnavailableUntil = now.addingTimeInterval(120) }
             loadCurrent(autoplay: true, at: currentTime)
             return
         }
         stall = nil
+        if streamed {
+            // Still stuck after a fresh stream: the network, or this song? Ask the server.
+            return failedOrNoNetwork(reason: "stalled") { [weak self] in self?.skipUnplayable() }
+        }
+        skipUnplayable()
+    }
+
+    /// The song itself can't play (the server answers fine): the next one, or stop at the end.
+    private func skipUnplayable() {
         if index + 1 < queue.count || repeatMode == .all {
             ToastCenter.shared.show("This song won’t start: skipping to the next one", systemImage: "forward.fill")
             index = index + 1 < queue.count ? index + 1 : 0
@@ -823,28 +850,14 @@ final class PlayerManager {
                 // Not downloaded and no network: stay ON this song, paused, and resume it exactly
                 // where it stopped once we're back. NEVER skip to another track — that was the
                 // "the song cut out and skipped by itself in the métro" bug.
-                pausedForOffline = (wasPlaying, t)
-                reportStoppedIfNeeded()
-                player.pause()
-                player.removeAllItems()  // drop the stalled stream so there's no endless spinner
-                loadedItem = nil
-                wantsToPlay = false
-                isPlaying = false
-                isBuffering = false
-                endLoadingTask()
-                updateNowPlayingPlayback()
-                ToastCenter.shared.show("No connection — this song resumes when you're back online",
-                                        systemImage: "wifi.slash")
+                waitForNetwork(reason: "offline", wasPlaying: wasPlaying, at: t)
             }
             keepOnlyLocalSongs()
         } else if old == .offline {
             localOnlyMode = false
             prepared.removeAll()  // back online: rebuild so streamed versions are used again
             restoreFullQueue()
-            if let (wasPlaying, t) = pausedForOffline {
-                pausedForOffline = nil
-                loadCurrent(autoplay: wasPlaying, at: t)  // resume the very same song, where it was
-            }
+            if pausedForOffline != nil { resumeAfterNetwork() }  // the very same song, where it was
         }
     }
 
@@ -900,6 +913,7 @@ final class PlayerManager {
 
     func togglePlayPause() {
         if forward(.toggle) { return }
+        if waitingForNetwork { return pause() }
         if engineMode { isPlaying ? pause() : play(); return }
         if player.timeControlStatus == .paused { play() } else { pause() }
     }
@@ -907,6 +921,11 @@ final class PlayerManager {
     func play() {
         if forward(.play) { return }
         guard current != nil else { return }
+        if waitingForNetwork {
+            // Still no network: keep waiting (the alert again); else go on right away.
+            guard !Connectivity.shared.isOffline else { networkAlert = true; return }
+            return resumeAfterNetwork()
+        }
         #if !targetEnvironment(macCatalyst)
         StayReachable.shared.stop()
         #endif
@@ -928,6 +947,12 @@ final class PlayerManager {
 
     func pause() {
         if forward(.pause) { return }
+        if waitingForNetwork {
+            // Paused by hand: stays here, no automatic restart.
+            endNetworkWait()
+            updateNowPlayingPlayback()
+            return
+        }
         wantsToPlay = false
         #if !targetEnvironment(macCatalyst)
         StayReachable.shared.paused()  // the Mac can still say "play" to this iPhone
@@ -1206,6 +1231,8 @@ final class PlayerManager {
     func playerItems() -> [AVPlayerItem] { player.items() }
 
     private func loadCurrent(autoplay: Bool, at time: Double = 0) {
+        // Another song chosen (or a retry): no longer waiting for this one.
+        if waitingForNetwork { endNetworkWait() }
         if localOnlyMode, let entry = currentEntry, !isPlayableOffline(entry.track) {
             // No connection: never wait on the network, go to the next song on the device.
             if let i = queue.indices.first(where: { $0 > index && isPlayableOffline(queue[$0].track) }) {
@@ -1398,6 +1425,14 @@ final class PlayerManager {
     }
 
     private func handleFailure() {
+        if let entry = currentEntry, !isPlayableOffline(entry.track) {
+            // A streamed song failed: most often the network, not the song. Wait for it if so.
+            return failedOrNoNetwork(reason: "itemFailed") { [weak self] in self?.skipFailed() }
+        }
+        skipFailed()
+    }
+
+    private func skipFailed() {
         failureCount += 1
         ToastCenter.shared.show("Can’t play this song", systemImage: "exclamationmark.triangle.fill")
         guard failureCount < 3, queue.count > 1 else {
@@ -1410,6 +1445,84 @@ final class PlayerManager {
         }
         index = (index + 1) % queue.count
         loadCurrent(autoplay: true)
+    }
+
+    // MARK: - Network loss
+
+    /// A streamed song stalled or failed: probe the server. It answers well → `otherwise` (the
+    /// song itself is broken). Offline or barely answering → wait for the network on this song.
+    private func failedOrNoNetwork(reason: String, otherwise: @escaping () -> Void) {
+        guard !decidingFailure, !waitingForNetwork else { return }
+        decidingFailure = true
+        let t = currentTime
+        let wasPlaying = wantsToPlay || isPlaying
+        isBuffering = true
+        Task {
+            await Connectivity.shared.probe()
+            decidingFailure = false
+            if Connectivity.shared.status == .online {
+                otherwise()
+            } else {
+                waitForNetwork(reason: reason, wasPlaying: wasPlaying, at: t)
+            }
+        }
+    }
+
+    /// Pause on this song, where it is, spinner on, "No Connection" up; resume by itself.
+    private func waitForNetwork(reason: String, wasPlaying: Bool, at t: Double) {
+        guard !isRemote, currentEntry != nil else { return }
+        PlayerDiagnostics.log("waitForNetwork", ["reason": reason, "t": t, "wasPlaying": wasPlaying])
+        pausedForOffline = (wasPlaying, t)
+        currentTime = t
+        stall = nil
+        if mixEngine.active { mixEngine.stop(); mixProgress = nil; mixOutgoing = nil }
+        reportStoppedIfNeeded()
+        waitingForNetwork = true  // first: the player callbacks below keep the spinner
+        player.pause()
+        player.removeAllItems()  // the stalled stream goes: a fresh one when we're back
+        loadedItem = nil
+        prepared.removeAll()
+        wantsToPlay = false
+        isPlaying = false
+        isBuffering = wasPlaying  // the spinner says "waiting", not "paused by you"
+        endLoadingTask()
+        updateNowPlayingPlayback()
+        persist()
+        if !alertedOutage {
+            alertedOutage = true
+            networkAlert = true
+        }
+        networkWait?.cancel()
+        networkWait = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, self.waitingForNetwork, !Task.isCancelled else { return }
+                await Connectivity.shared.probe()
+                if Connectivity.shared.status != .offline {
+                    self.resumeAfterNetwork()
+                    return
+                }
+            }
+        }
+    }
+
+    /// The server answers again: the same song, from where it stopped.
+    private func resumeAfterNetwork() {
+        let saved = pausedForOffline
+        endNetworkWait()
+        guard let (wasPlaying, t) = saved else { return }
+        PlayerDiagnostics.log("networkBack", ["t": t, "wasPlaying": wasPlaying])
+        prepared.removeAll()
+        loadCurrent(autoplay: wasPlaying, at: t)
+    }
+
+    private func endNetworkWait() {
+        networkWait?.cancel()
+        networkWait = nil
+        pausedForOffline = nil
+        if waitingForNetwork { isBuffering = false }
+        waitingForNetwork = false
+        networkAlert = false
     }
 
     // MARK: - Player callbacks
@@ -1507,10 +1620,17 @@ final class PlayerManager {
     }
 
     private func timeControlChanged() {
+        if waitingForNetwork {
+            // Paused on purpose while the network is gone: keep the spinner, nothing else.
+            isPlaying = false
+            isBuffering = pausedForOffline?.wasPlaying ?? false
+            return
+        }
         // While another device plays (or the Mix engine does), this player is idle.
         guard !isRemote, !(engineMode && loadedItem == nil) else { return }
         let status = player.timeControlStatus
         var playing = status != .paused
+        if status == .playing { alertedOutage = false }  // the sound is back: a new outage may alert again
         if status == .paused, wantsToPlay, loadedItem != nil, isNearEnd {
             // Paused by itself at the very end of the song (online streams sometimes do that
             // instead of ending the item): that's the end of the song, go on.

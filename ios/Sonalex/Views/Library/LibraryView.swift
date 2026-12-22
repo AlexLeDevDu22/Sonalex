@@ -77,8 +77,9 @@ struct AlbumGrid: View {
 // MARK: - Playlists
 
 struct PlaylistsView: View {
-    @State private var playlists: [Item] = []
-    @State private var loading = true
+    /// At once from the device (offline too), refreshed in the background.
+    private var playlists: [Item] { PlaylistStore.shared.playlists }
+    @State private var loading = !PlaylistStore.shared.loaded
     @State private var showNew = false
     @State private var newName = ""
     @State private var toDelete: Item? = nil
@@ -123,9 +124,9 @@ struct PlaylistsView: View {
         }
     }
 
-    /// Yours first (most recently played on top), then the ones friends shared with you.
+    /// Yours first (most recently used on any device on top), then the ones friends shared with you.
     private var organized: [Item] {
-        let sorted = RecentSources.shared.sorted(playlists)
+        let sorted = PlaylistStore.shared.sortedByUse(playlists)
         return sorted.filter { PlaylistSharing.shared.isMine($0.id) }
              + sorted.filter { !PlaylistSharing.shared.isMine($0.id) }
     }
@@ -138,8 +139,7 @@ struct PlaylistsView: View {
     }
 
     private func load() async {
-        playlists = (try? await JellyfinClient.shared.items(["IncludeItemTypes": "Playlist", "SortBy": "DateCreated,SortName", "SortOrder": "Descending"], cacheable: false))
-            ?? playlists
+        await PlaylistStore.shared.refresh(force: true)
         loading = false
     }
 
@@ -162,7 +162,7 @@ struct PlaylistsView: View {
         Task {
             do {
                 try await JellyfinClient.shared.deleteItem(pl.id)
-                withAnimation { playlists.removeAll { $0.id == pl.id } }
+                withAnimation { PlaylistStore.shared.removed(pl.id) }
             } catch { ToastCenter.shared.error(error) }
         }
     }
@@ -176,7 +176,7 @@ struct ArtistsView: View {
     @State private var filter = ""
 
     private var sections: [(String, [Item])] {
-        let list = filter.isEmpty ? artists : artists.filter { $0.title.localizedCaseInsensitiveContains(filter) }
+        let list = filter.isEmpty ? artists : artists.filter { $0.matches(filter) }
         let groups = Dictionary(grouping: list) { item -> String in
             let first = item.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).prefix(1).uppercased()
             return first.first?.isLetter == true ? first : "#"
@@ -301,7 +301,7 @@ struct DownloadedSongsView: View {
     private var songs: [Item] {
         let all = store.songs
         guard !filter.isEmpty else { return all }
-        return all.filter { $0.title.localizedCaseInsensitiveContains(filter) || $0.artistLine.localizedCaseInsensitiveContains(filter) }
+        return all.filter { $0.matches(filter) }
     }
 
     var body: some View {

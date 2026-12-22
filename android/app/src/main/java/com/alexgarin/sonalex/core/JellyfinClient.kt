@@ -154,6 +154,14 @@ object JellyfinClient {
         return data
     }
 
+    /** The last answer kept for this GET, without touching the network (null: never fetched).
+     *  Screens show it at once, then the fresh answer when it comes. */
+    private suspend inline fun <reified T> peek(path: String, query: Map<String, String>): T? {
+        val url = runCatching { makeUrl(path, query) }.getOrNull() ?: return null
+        val hit = io { ResponseCache.get(url.toString()) } ?: return null
+        return runCatching { io { AppJson.decodeFromString<T>(hit.data.decodeToString()) } }.getOrNull()
+    }
+
     private suspend inline fun <reified T> get(path: String, query: Map<String, String> = emptyMap(), cacheable: Boolean = true): T {
         val data = send(path, query = query, cacheable = cacheable)
         return io { AppJson.decodeFromString<T>(data.decodeToString()) }
@@ -296,15 +304,27 @@ object JellyfinClient {
     suspend fun items(q: Map<String, String>, cacheable: Boolean = true): List<Item> = page(q, cacheable).items
 
     /** One page of `/Items`; pass `StartIndex` / `Limit` in `q` and read `totalRecordCount`. */
-    suspend fun page(q: Map<String, String>, cacheable: Boolean = true): ItemsResult {
+    suspend fun page(q: Map<String, String>, cacheable: Boolean = true): ItemsResult =
+        get("/Items", pageQuery(q), cacheable)
+
+    private fun pageQuery(q: Map<String, String>): Map<String, String> {
         val query = mutableMapOf(
             "userId" to userId, "Recursive" to "true", "Fields" to FIELDS, "ImageTypeLimit" to "1",
             "EnableImageTypes" to "Primary,Backdrop",
             "EnableTotalRecordCount" to if (q["StartIndex"] == null) "false" else "true",
         )
         query.putAll(q)
-        return get("/Items", query, cacheable)
+        return query
     }
+
+    /** `page(q)`'s last answer, at once (null: never fetched on this device). */
+    suspend fun cachedPage(q: Map<String, String>): ItemsResult? = peek("/Items", pageQuery(q))
+
+    suspend fun cachedItems(q: Map<String, String>): List<Item>? = cachedPage(q)?.items
+
+    /** `playlistTracks(id)`'s last answer, at once (offline too). */
+    suspend fun cachedPlaylistTracks(playlistId: String): List<Item>? =
+        peek<ItemsResult>("/Playlists/$playlistId/Items", mapOf("userId" to userId, "Fields" to FIELDS))?.items
 
     suspend fun item(id: String): Item = get("/Items/$id", mapOf("userId" to userId))
 
@@ -400,9 +420,10 @@ object JellyfinClient {
         // playlists visible to every user on the server.
         val data = send("/Playlists", method = "POST",
             body = mapOf("Name" to name, "Ids" to ids, "UserId" to userId, "MediaType" to "Audio", "IsPublic" to false),
-            invalidates = "Playlist")
+            invalidates = null)
         val id = runCatching { AppJson.decodeFromString<Created>(data.decodeToString()).id }.getOrNull()
         if (id != null) SonalexApi.syncPlaylist(id)
+        PlaylistStore.changed(id)
         return id
     }
 
@@ -416,26 +437,32 @@ object JellyfinClient {
         if (App.prefs.getBoolean(key, false)) return
         val playlists = runCatching { items(mapOf("IncludeItemTypes" to "Playlist", "SortBy" to "SortName"), cacheable = false) }.getOrNull() ?: return
         for (pl in playlists) {
-            runCatching { send("/Playlists/${pl.id}", method = "POST", body = mapOf("Name" to pl.title, "IsPublic" to false)) }
+            runCatching { send("/Playlists/${pl.id}", method = "POST", body = mapOf("Name" to pl.title, "IsPublic" to false), invalidates = null) }
         }
         App.prefs.edit().putBoolean(key, true).apply()
     }
 
     suspend fun addToPlaylist(playlistId: String, ids: List<String>) {
+        // Only this playlist's songs are stale (the others stay cached, for offline).
         send("/Playlists/$playlistId/Items", method = "POST",
-            query = mapOf("ids" to ids.joinToString(","), "userId" to userId), invalidates = "Playlist")
+            query = mapOf("ids" to ids.joinToString(","), "userId" to userId), invalidates = "/Playlists/$playlistId/")
         SonalexApi.syncPlaylist(playlistId)
+        PlaylistStore.changed(playlistId)
     }
 
     suspend fun removeFromPlaylist(playlistId: String, entryIds: List<String>) {
-        send("/Playlists/$playlistId/Items", method = "DELETE", query = mapOf("entryIds" to entryIds.joinToString(",")), invalidates = "Playlist")
+        send("/Playlists/$playlistId/Items", method = "DELETE", query = mapOf("entryIds" to entryIds.joinToString(",")),
+            invalidates = "/Playlists/$playlistId/")
         SonalexApi.syncPlaylist(playlistId)
+        PlaylistStore.changed(null)
     }
 
     /** Only used for playlists. */
     suspend fun deleteItem(id: String) {
-        send("/Items/$id", method = "DELETE")
+        send("/Items/$id", method = "DELETE", invalidates = "/Playlists/$id/")
         SonalexApi.syncPlaylist(id)
+        PlaylistStore.removed(id)
+        PlaylistStore.changed(null)
     }
 
     // MARK: - Playback reporting (feeds "recently played" & play counts)

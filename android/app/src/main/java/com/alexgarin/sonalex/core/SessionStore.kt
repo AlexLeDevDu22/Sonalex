@@ -99,6 +99,8 @@ object SessionStore {
         ListenLater.reset()
         PlaylistNames.reset()
         PlaylistSharing.reset()
+        PlaylistStore.reset()
+        PlaylistSuggestions.reset()
         MixStore.reset()
         Community.reset()
         ServerFeatures.reset()

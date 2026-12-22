@@ -162,3 +162,26 @@ data class LyricsResponse(
 
 /** Artists coming from the online catalog ("sp:…" / "name:…") open the online artist page. */
 val NameId.isOnline: Boolean get() = id.startsWith("sp:") || id.startsWith("name:")
+
+// MARK: - Find in a list
+
+/** For searching: no accents, no case, punctuation as spaces ("Beyoncé" ~ "beyonce", "AC/DC" ~ "ac dc"). */
+val String.searchFolded: String
+    get() {
+        val noAccents = java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+        return noAccents.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    }
+
+/** Everything a search in a list looks at: title, every artist, album artist, album. */
+val Item.searchText: String
+    get() = (listOf(title, artistLine, album ?: "", albumArtist ?: "") +
+        (artistItems ?: emptyList()).mapNotNull { it.name } + (albumArtists ?: emptyList()).mapNotNull { it.name })
+        .joinToString(" ").searchFolded
+
+/** True when every word of the query is in the title, an artist or the album, in any order. */
+fun Item.matches(query: String): Boolean {
+    val words = query.searchFolded.split(" ").filter { it.isNotEmpty() }
+    if (words.isEmpty()) return true
+    val haystack = searchText
+    return words.all { haystack.contains(it) }
+}

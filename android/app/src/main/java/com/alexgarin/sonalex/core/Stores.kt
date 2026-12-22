@@ -150,7 +150,10 @@ object FavoritesStore {
         val newValue = !isFavorite(item)
         overrides[item.id] = newValue
         PlayerManager.syncFavoriteState()
-        if (newValue) ListenLater.remove(item.id)  // a favourite doesn't belong in "Listen Later"
+        if (newValue) {
+            ListenLater.remove(item.id)  // a favourite doesn't belong in "Listen Later"
+            PlaylistSuggestions.favorited(item)  // "Add to …?" when the artist's songs are in a playlist
+        }
         backgroundWrite {
             try {
                 try {
@@ -197,6 +200,7 @@ object FavoritesStore {
                 PlayerManager.replaceTrack(key, saved)
                 PlayerManager.syncFavoriteState()
                 ToastCenter.show("Added to Favorites", Sym.starFill)
+                PlaylistSuggestions.favorited(saved)
             } catch (e: Exception) {
                 overrides.remove(item.id)
                 ToastCenter.error(e)
@@ -220,6 +224,8 @@ object ListenLater {
     /** The "Listen Later" playlist, found by name (or created, private, on demand). */
     suspend fun playlistId(create: Boolean = true): String? {
         cachedId?.let { return it }
+        // Known playlists first (no request), the server only if it isn't there.
+        PlaylistStore.playlists.firstOrNull { it.title == NAME }?.let { cachedId = it.id; return it.id }
         val lists = runCatching {
             JellyfinClient.items(mapOf("IncludeItemTypes" to "Playlist", "SortBy" to "SortName"), cacheable = false)
         }.getOrDefault(emptyList())

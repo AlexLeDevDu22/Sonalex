@@ -65,6 +65,18 @@ object PlayerManager {
     var showNowPlaying by mutableStateOf(false)
     /** Unstable network, and the list has songs not on the device: what to do (asked in a dialog). */
     var offlineChoice by mutableStateOf<OfflineChoice?>(null)
+    /**
+     * No usable network for a song that isn't on the device: playback waits at the very same spot
+     * (paused, a spinner, "No Connection") and picks up by itself once the server answers — it
+     * never skips to other songs or jumps elsewhere in the song.
+     */
+    var waitingForNetwork by mutableStateOf(false); private set
+    /** The "No Connection" alert is up. */
+    var networkAlert by mutableStateOf(false)
+    private var networkWait: Job? = null
+    private var decidingFailure = false
+    /** The alert was shown for this outage (not again while retrying on a shaky network). */
+    private var alertedOutage = false
     var isScrubbing = false
 
     /** The app's playback volume on this device (shared with the other devices, carried on transfers). */
@@ -185,6 +197,7 @@ object PlayerManager {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_READY) {
                 failureCount = 0
+                alertedOutage = false
                 val d = exo.duration
                 if (d != C.TIME_UNSET && d > 0) {
                     val secs = d / 1000.0
@@ -556,23 +569,13 @@ object PlayerManager {
             } else if (currentEntry != null) {
                 // Not downloaded and no network: stay ON this song, paused, and resume it exactly
                 // where it stopped once back. Never skip to another track by itself.
-                pausedForOffline = wasPlaying to t
-                reportStoppedIfNeeded()
-                exo.playWhenReady = false
-                exo.stop()
-                loadedEntryId = null
-                isPlaying = false
-                isBuffering = false
-                ToastCenter.show("No connection — this song resumes when you're back online", Sym.wifiOff)
+                waitForNetwork("offline", wasPlaying, t)
             }
             keepOnlyLocalSongs()
         } else if (old == Connectivity.Status.OFFLINE) {
             localOnlyMode = false
             restoreFullQueue()
-            pausedForOffline?.let { (wasPlaying, t) ->
-                pausedForOffline = null
-                loadCurrent(autoplay = wasPlaying, at = t)  // resume the very same song, where it was
-            }
+            if (pausedForOffline != null) resumeAfterNetwork()  // the very same song, where it was
         }
     }
 
@@ -630,12 +633,18 @@ object PlayerManager {
 
     fun togglePlayPause() {
         if (forward(ConnectCommand.Toggle)) return
+        if (waitingForNetwork) return pause()
         if (isPlaying) pause() else play()
     }
 
     fun play() {
         if (forward(ConnectCommand.Play)) return
         if (current == null) return
+        if (waitingForNetwork) {
+            // Still no network: keep waiting (the alert again); else go on right away.
+            if (Connectivity.isOffline) { networkAlert = true; return }
+            return resumeAfterNetwork()
+        }
         if (engineMode && MixEngine.active) {
             ConnectManager.claimIfNeeded()
             MixEngine.play()
@@ -653,6 +662,10 @@ object PlayerManager {
 
     fun pause() {
         if (forward(ConnectCommand.Pause)) return
+        if (waitingForNetwork) {
+            endNetworkWait()  // paused by hand: stays here, no automatic restart
+            return
+        }
         if (MixEngine.active) MixEngine.pause()
         exo.pause()
         persist()
@@ -874,6 +887,7 @@ object PlayerManager {
     }
 
     fun reset() {
+        endNetworkWait()
         stopLocalAudio()
         exo.clearMediaItems()
         isBuffering = false
@@ -899,6 +913,8 @@ object PlayerManager {
 
     /** Starts (or prepares) the song at `index`, from `at` seconds. */
     private fun loadCurrent(autoplay: Boolean, at: Double = 0.0) {
+        // Another song chosen (or a retry): no longer waiting for this one.
+        if (waitingForNetwork) endNetworkWait()
         if (localOnlyMode) {
             val entry = currentEntry
             if (entry != null && !isPlayableOffline(entry.track)) {
@@ -1013,14 +1029,21 @@ object PlayerManager {
     }
 
     private fun handleFailure(error: PlaybackException) {
-        failureCount += 1
         val network = error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
-        if (network && (Connectivity.isOffline || localOnlyMode)) {
-            // Offline: Connectivity decides (stay on the song, or play the downloaded ones).
+        val entry = currentEntry
+        if (entry != null && !isPlayableOffline(entry.track) && (network || Connectivity.status != Connectivity.Status.ONLINE)) {
+            // A streamed song failed on the network: most often the connection, not the song.
+            // Ask the server; wait right here if it doesn't answer well.
             Connectivity.requestFailed()
-            isBuffering = false
+            failedOrNoNetwork("playerError") { skipFailed() }
             return
         }
+        skipFailed()
+    }
+
+    /** The song itself can't play (the server answers fine): the next one. */
+    private fun skipFailed() {
+        failureCount += 1
         ToastCenter.show("Can’t play this song", Sym.warning)
         if (failureCount >= 3 || queue.size <= 1) {
             exo.playWhenReady = false
@@ -1037,6 +1060,12 @@ object PlayerManager {
 
     private fun updatePlayingState() {
         if (isRemote) return
+        if (waitingForNetwork) {
+            // Paused on purpose while the network is gone: keep the spinner, nothing else.
+            isPlaying = false
+            isBuffering = pausedForOffline?.first ?: false
+            return
+        }
         if (MixEngine.active) return  // the engine reports its own state
         val state = exo.playbackState
         val wants = exo.playWhenReady && state != Player.STATE_ENDED && state != Player.STATE_IDLE
@@ -1163,7 +1192,7 @@ object PlayerManager {
      * where it is. Still nothing 12 s later: next song. Never an endless spinner.
      */
     private fun checkPlayback() {
-        if (isRemote || MixEngine.active) { stall = null; return }
+        if (isRemote || MixEngine.active || waitingForNetwork || decidingFailure) { stall = null; return }
         if (!exo.playWhenReady || isScrubbing || exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { stall = null; return }
         val entry = currentEntry ?: run { stall = null; return }
         val state = exo.playbackState
@@ -1188,6 +1217,11 @@ object PlayerManager {
         s.since = now
         s.played = 0.0
         PlayerDiagnostics.log("stalled", mapOf("strikes" to s.strikes, "state" to state))
+        val streamed = !isPlayableOffline(entry.track)
+        if (s.strikes == 1 && streamed && Connectivity.isOffline) {
+            stall = null
+            return waitForNetwork("stalled offline", true, position)
+        }
         if (s.strikes == 1) {
             loadedEntryId = null
             selfSeeking { exo.seekTo(index, (position * 1000).toLong()) }
@@ -1196,6 +1230,13 @@ object PlayerManager {
             return
         }
         stall = null
+        // Still stuck after a fresh stream: the network, or this song? Ask the server.
+        if (streamed) return failedOrNoNetwork("stalled") { skipUnplayable() }
+        skipUnplayable()
+    }
+
+    /** The song itself won't start (the server answers fine): the next one, or stop at the end. */
+    private fun skipUnplayable() {
         if (index + 1 < queue.size || repeatMode == RepeatMode.ALL) {
             ToastCenter.show("This song won’t start: skipping to the next one", Sym.forward)
             index = if (index + 1 < queue.size) index + 1 else 0
@@ -1208,6 +1249,77 @@ object PlayerManager {
             isPlaying = false
             isBuffering = false
         }
+    }
+
+    // MARK: - Network loss
+
+    /**
+     * A streamed song stalled or failed: probe the server. It answers well → [otherwise] (the song
+     * itself is broken). Offline or barely answering → wait for the network on this song.
+     */
+    private fun failedOrNoNetwork(reason: String, otherwise: () -> Unit) {
+        if (decidingFailure || waitingForNetwork) return
+        decidingFailure = true
+        val t = currentTime
+        val wasPlaying = exo.playWhenReady || isPlaying
+        isBuffering = true
+        App.scope.launch {
+            Connectivity.probe()
+            decidingFailure = false
+            if (Connectivity.status == Connectivity.Status.ONLINE) otherwise() else waitForNetwork(reason, wasPlaying, t)
+        }
+    }
+
+    /** Pause on this song, where it is, spinner on, "No Connection" up; resume by itself. */
+    private fun waitForNetwork(reason: String, wasPlaying: Boolean, t: Double) {
+        if (isRemote || currentEntry == null) return
+        PlayerDiagnostics.log("waitForNetwork", mapOf("reason" to reason, "t" to t, "wasPlaying" to wasPlaying))
+        pausedForOffline = wasPlaying to t
+        currentTime = t
+        stall = null
+        if (MixEngine.active) { MixEngine.stop(); mixProgress = null; mixOutgoing = null }
+        reportStoppedIfNeeded()
+        waitingForNetwork = true  // first: the player callbacks below keep the spinner
+        exo.playWhenReady = false
+        exo.stop()  // the stuck stream goes: a fresh one when we're back
+        loadedEntryId = null
+        isPlaying = false
+        isBuffering = wasPlaying  // "waiting", not "paused by you"
+        persist()
+        if (!alertedOutage) {
+            alertedOutage = true
+            networkAlert = true
+        }
+        networkWait?.cancel()
+        networkWait = App.scope.launch {
+            while (isActive) {
+                delay(4_000)
+                if (!waitingForNetwork) return@launch
+                Connectivity.probe()
+                if (Connectivity.status != Connectivity.Status.OFFLINE) {
+                    resumeAfterNetwork()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /** The server answers again: the same song, from where it stopped. */
+    private fun resumeAfterNetwork() {
+        val saved = pausedForOffline
+        endNetworkWait()
+        val (wasPlaying, t) = saved ?: return
+        PlayerDiagnostics.log("networkBack", mapOf("t" to t, "wasPlaying" to wasPlaying))
+        loadCurrent(autoplay = wasPlaying, at = t)
+    }
+
+    private fun endNetworkWait() {
+        networkWait?.cancel()
+        networkWait = null
+        pausedForOffline = null
+        if (waitingForNetwork) isBuffering = false
+        waitingForNetwork = false
+        networkAlert = false
     }
 
     // MARK: - Up next, autoplay

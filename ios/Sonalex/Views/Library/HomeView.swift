@@ -88,7 +88,7 @@ struct HomeView: View {
                     // Playlists right at the top: it's the first thing most sessions reach for.
                     if !model.playlists.isEmpty {
                         Shelf("Your Playlists", destination: .playlists) {
-                            ForEach(RecentSources.shared.sorted(model.playlists)) { ItemCard(item: $0) }
+                            ForEach(PlaylistStore.shared.sortedByUse(model.playlists)) { ItemCard(item: $0) }
                         }
                     }
                     if let daily = model.daily, daily.artist != nil {

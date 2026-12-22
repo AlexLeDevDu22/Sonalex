@@ -157,11 +157,17 @@ class PlayBody(BaseModel):
     duration: float | None = None
     listened: float = 0
     at: float | None = None
+    # Where it was played from ("playlist:<id>", "album:<id>"…): playlists listened to come
+    # first in "Add to a Playlist" on every device.
+    sourceId: str | None = None
 
 
 @router.post("/api/me/plays", status_code=204)
 def me_play(body: PlayBody, a: Auth = Depends(auth)):
     social.record_play(a.user_id, body.model_dump())
+    if body.listened >= 10 and (body.sourceId or "").startswith("playlist:"):
+        from . import playlist_index
+        playlist_index.used(a.user_id, body.sourceId.split(":", 1)[1], body.at)
 
 
 @router.put("/api/me/moment", status_code=204)

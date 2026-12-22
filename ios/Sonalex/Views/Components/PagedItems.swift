@@ -39,6 +39,12 @@ final class PagedItems {
         var q = fullQuery
         q["StartIndex"] = "0"
         q["Limit"] = "\(pageSize)"
+        if !loadedOnce, !cacheable, let cached = JellyfinClient.shared.cachedPage(q) {
+            // Always-fresh lists (favorites…): the last answer at once, the new one when it comes.
+            items = cached.items
+            total = cached.totalRecordCount ?? cached.items.count
+            loadedOnce = true
+        }
         guard let page = try? await JellyfinClient.shared.page(q, cacheable: cacheable), gen == generation else { return }
         items = page.items
         total = page.totalRecordCount ?? page.items.count

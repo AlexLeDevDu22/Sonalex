@@ -6,7 +6,8 @@ maintenance.py – Nightly housekeeping of the library, after the Spotify ↔ Je
   - cleanup: songs unliked / removed from playlists during the day (live sync) are deleted if they
     are still in no playlist and not liked (ONLY_LIKED keeps the library = what you listen to);
   - dedupe: no song twice in a Jellyfin playlist;
-  - lyrics: songs without lyrics, or with plain ones only, get another LRCLIB lookup.
+  - lyrics: songs without lyrics, or with plain ones only, get another LRCLIB lookup;
+  - featurings: songs tagged with their main artist only get the others back (Deezer / title).
 """
 
 import os
@@ -107,6 +108,12 @@ def analyze_for_mix(budget_s: float = 1800):
         info_for_path(path)  # cached: only new songs cost anything
         done += 1
     print(f"[Mix] {done} songs analysés ou déjà à jour")
+
+
+def repair_featured_artists():
+    """Files with a single artist although the song has featurings (old downloads)."""
+    from utils.repair_featured_artists import main
+    main()
 
 
 def upgrade_plain_lyrics():

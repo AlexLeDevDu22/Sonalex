@@ -52,6 +52,7 @@ import com.alexgarin.sonalex.core.Community
 import com.alexgarin.sonalex.core.FavoritesStore
 import com.alexgarin.sonalex.core.Format
 import com.alexgarin.sonalex.core.Item
+import com.alexgarin.sonalex.core.matches
 import com.alexgarin.sonalex.core.JellyfinClient
 import com.alexgarin.sonalex.core.LibrarySync
 import com.alexgarin.sonalex.core.PlaylistNames
@@ -62,6 +63,7 @@ import com.alexgarin.sonalex.core.SonalexApi
 import com.alexgarin.sonalex.core.Sym
 import com.alexgarin.sonalex.core.ToastCenter
 import com.alexgarin.sonalex.core.displayTitle
+import com.alexgarin.sonalex.player.Connectivity
 import com.alexgarin.sonalex.player.OfflineStore
 import com.alexgarin.sonalex.player.PlayerManager
 import com.alexgarin.sonalex.ui.Accent
@@ -285,6 +287,8 @@ class PlaylistModel(val playlist: Item) {
     var loading by mutableStateOf(true)
 
     suspend fun load() {
+        // At once from the last answer (works offline), then fresh from the server.
+        if (tracks.isEmpty()) JellyfinClient.cachedPlaylistTracks(playlist.id)?.let { tracks = it.reversed(); loading = false }
         runCatching { JellyfinClient.playlistTracks(playlist.id) }.getOrNull()?.let {
             // Newest additions on top (Jellyfin returns playlist items oldest-first).
             tracks = it.reversed()
@@ -311,7 +315,10 @@ fun PlaylistScreen(playlist: Item) {
     val isMine = PlaylistSharing.isMine(playlist.id)
     val canEdit = PlaylistSharing.canEdit(playlist.id)
     val sharedBy = PlaylistSharing.sharedBy(playlist.id)
-    val shown = if (search.isEmpty()) model.tracks else model.tracks.filter { it.title.contains(search, true) || it.artistLine.contains(search, true) }
+    // Offline, only the songs on this device are listed (the others can't play).
+    val available = if (Connectivity.isOffline) model.tracks.filter { player.isPlayableOffline(it) } else model.tracks
+    // Title, any artist, album; accents and case ignored, words in any order.
+    val shown = if (search.isEmpty()) available else available.filter { it.matches(search) }
 
     val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -373,9 +380,9 @@ fun PlaylistScreen(playlist: Item) {
                     Text("Playlist", style = Type.title3, color = Theme.colors.secondaryLabel)
                 }
                 PlayShuffleButtons(
-                    onPlay = { player.play(model.tracks, shuffle = false, source = title, sourceId = playlist.playbackSourceId) },
-                    onShuffle = { player.play(model.tracks, shuffle = true, source = title, sourceId = playlist.playbackSourceId) },
-                    Modifier.padding(top = 16.dp), ready = model.tracks.isNotEmpty(), enabled = model.loading || model.tracks.isNotEmpty(),
+                    onPlay = { player.play(available, shuffle = false, source = title, sourceId = playlist.playbackSourceId) },
+                    onShuffle = { player.play(available, shuffle = true, source = title, sourceId = playlist.playbackSourceId) },
+                    Modifier.padding(top = 16.dp), ready = available.isNotEmpty(), enabled = model.loading || available.isNotEmpty(),
                 )
             }
         }
@@ -393,6 +400,11 @@ fun PlaylistScreen(playlist: Item) {
         }
         when {
             model.loading && model.tracks.isEmpty() -> item { LoadingView() }
+            Connectivity.isOffline && available.isEmpty() && model.tracks.isNotEmpty() -> item {
+                Text("No connection, and none of these songs is on this device.", style = Type.subheadline,
+                    color = Theme.colors.secondaryLabel, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
+            }
             model.tracks.isEmpty() -> item {
                 Text("This playlist is empty.", style = Type.subheadline, color = Theme.colors.secondaryLabel, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp))
@@ -408,8 +420,9 @@ fun PlaylistScreen(playlist: Item) {
             Text("No songs match “$search”.", style = Type.subheadline, color = Theme.colors.secondaryLabel, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
         }
-        if (model.tracks.isNotEmpty()) item("footer") {
-            Text("${Format.songCount(model.tracks.size)}, ${Format.totalDuration(model.tracks.sumOf { it.duration })}",
+        if (available.isNotEmpty()) item("footer") {
+            Text((if (available.size < model.tracks.size) "Offline · " else "") +
+                "${Format.songCount(available.size)}, ${Format.totalDuration(available.sumOf { it.duration })}",
                 style = Type.footnote, color = Theme.colors.secondaryLabel, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 20.dp))
         }
     }
@@ -542,7 +555,7 @@ private fun AddSongsSheet(playlist: Item, alreadyIn: Set<String>, onAdded: () ->
     }
     val shown = songs?.let { all ->
         val q = query.trim()
-        if (q.isEmpty()) all else all.filter { it.title.contains(q, true) || it.artistLine.contains(q, true) || (it.album ?: "").contains(q, true) }
+        if (q.isEmpty()) all else all.filter { it.matches(q) }
     }
     val count = selected.size
     fun add() {

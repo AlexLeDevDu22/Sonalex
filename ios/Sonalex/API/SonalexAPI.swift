@@ -370,6 +370,26 @@ final class SonalexAPI {
         return Set(r.playlistIds)
     }
 
+    /// When each playlist was last used (played from, added to) on any of the user's devices.
+    func recentPlaylists() async throws -> [String: Date] {
+        struct Answer: Decodable { var recent: [String: Double] }
+        let r: Answer = try await fetch("/api/me/playlists/recent", timeout: 15)
+        return r.recent.mapValues { Date(timeIntervalSince1970: $0) }
+    }
+
+    struct PlaylistSuggestion: Decodable {
+        struct Artist: Decodable { var id: String; var name: String? }
+        struct Playlist: Decodable, Hashable { var id: String; var name: String; var count: Int; var total: Int }
+        var artist: Artist?
+        var playlists: [Playlist]
+    }
+
+    /// Playlists that already hold most of this song's main artist's songs (asked when it's
+    /// favorited; fetched ahead while it plays).
+    func playlistSuggestions(_ itemId: String) async throws -> PlaylistSuggestion {
+        try await fetch("/api/me/playlist-suggestions/\(itemId)", timeout: 60)
+    }
+
     /// Tells the Pi a playlist changed so it updates Spotify right away. Fire-and-forget: returns
     /// immediately, never fails the edit (the Pi also catches up every 5 min and at night).
     func syncPlaylist(_ jellyfinPlaylistId: String) {

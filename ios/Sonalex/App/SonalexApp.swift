@@ -53,6 +53,8 @@ struct RootView: View {
             UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
             SocialReporter.shared.start()
             await ServerFeatures.shared.refresh()
+            // Playlists at once from the device, then fresh (and their last use on every device).
+            Task { await PlaylistStore.shared.refresh(force: true) }
             Community.shared.startPresence()
             await PlaylistNames.shared.load()
             await PlaylistSharing.shared.load()
@@ -65,6 +67,7 @@ struct RootView: View {
             // Back to the app: anyone asking to join meanwhile? Keep friends' presence live too.
             if phase == .active, session.session != nil {
                 Task { await Community.shared.refreshRequests() }
+                Task { await PlaylistStore.shared.refresh() }
                 Community.shared.startPresence()
             } else if phase == .background {
                 Community.shared.stopPresence()

@@ -462,6 +462,8 @@ final class SocialReporter {
     private var current: Item?
     private var listened: Double = 0
     private var startedAt = Date()
+    private var source: String?
+    private var prefetched: String?
     private static let momentKey = "community.sentMoment"
 
     func start() {
@@ -482,8 +484,15 @@ final class SocialReporter {
         if track?.id != current?.id {
             flush()
             current = track
+            source = player.sourceId
             listened = 0
             startedAt = Date()
+        }
+        // "Add to …?" is ready the moment ★ is tapped on what plays (here or remotely) or what's next.
+        if player.current?.id != prefetched {
+            prefetched = player.current?.id
+            PlaylistSuggestions.shared.prefetch(player.current)
+            PlaylistSuggestions.shared.prefetch(player.upcoming.first?.track)
         }
         if track != nil, player.isPlaying, !player.isBuffering { listened += 5 }
         guard ServerFeatures.shared.accounts else { return }
@@ -501,6 +510,8 @@ final class SocialReporter {
         if let albumId = track.albumId { body["artId"] = albumId }
         if let tag = track.albumPrimaryImageTag { body["artTag"] = tag }
         if let art = track.externalArt { body["art"] = art }
+        // Played from a playlist: it comes first in "Add to a Playlist" on every device.
+        if let source { body["sourceId"] = source }
         Task { _ = try? await SonalexAPI.shared.send("/api/me/plays", method: "POST", body: body) }
     }
 

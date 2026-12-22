@@ -116,3 +116,34 @@ extension Item {
         Item(id: ref.id, name: ref.name, type: ItemKind.artist)
     }
 }
+
+// MARK: - Find in a list
+
+extension String {
+    /// For searching: no accents, no case, punctuation as spaces ("Beyoncé" ~ "beyonce",
+    /// "AC/DC" ~ "ac dc", "Tyler, The Creator" ~ "tyler the creator").
+    var searchFolded: String {
+        let folded = folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+        let spaced = folded.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(spaced).split(separator: " ").joined(separator: " ")
+    }
+}
+
+extension Item {
+    /// Everything a search in a list looks at: title, every artist, album artist, album.
+    var searchText: String {
+        var parts = [title, artistLine, album ?? "", albumArtist ?? ""]
+        parts += (artistItems ?? []).compactMap(\.name)
+        parts += (albumArtists ?? []).compactMap(\.name)
+        return parts.joined(separator: " ").searchFolded
+    }
+
+    /// True when every word of the query is in the title, an artist or the album, in any order
+    /// ("durk drake" finds "Laugh Now Cry Later" by Drake feat. Lil Durk).
+    func matches(_ query: String) -> Bool {
+        let words = query.searchFolded.split(separator: " ")
+        guard !words.isEmpty else { return true }
+        let haystack = searchText
+        return words.allSatisfy { haystack.contains($0) }
+    }
+}

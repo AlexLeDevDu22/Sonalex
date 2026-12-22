@@ -191,6 +191,34 @@ private struct AddToPlaylistPresenter: ViewModifier {
         } message: { _ in
             Text("The network is responding poorly. Play only the songs on this device, or try to load everything?")
         }
+        // Just favorited, and most of the artist's songs are in a playlist: add it there too?
+        .alert(suggestionTitle, isPresented: Binding(
+            get: { player.showNowPlaying == inNowPlaying && suggestions.offer != nil },
+            set: { if !$0 { suggestions.offer = nil } }), presenting: suggestions.offer) { offer in
+            ForEach(offer.playlists, id: \.id) { pl in
+                Button(offer.playlists.count == 1 ? "Add" : "Add to “\(pl.name)”") { suggestions.accept(pl, of: offer) }
+            }
+            Button("Not Now", role: .cancel) { suggestions.offer = nil }
+        } message: { offer in
+            Text(offer.playlists.count == 1
+                 ? "Most of \(offer.artist)’s songs are in “\(offer.playlists[0].name)”."
+                 : "Most of \(offer.artist)’s songs are in these playlists.")
+        }
+        // Playback waits for the network instead of skipping songs.
+        .alert("No Connection", isPresented: Binding(
+            get: { player.showNowPlaying == inNowPlaying && player.networkAlert },
+            set: { if !$0 { player.networkAlert = false } })) {
+            Button("OK", role: .cancel) { player.networkAlert = false }
+        } message: {
+            Text("Playback is paused and picks up right where it stopped as soon as the connection is back.")
+        }
+    }
+
+    private var suggestions: PlaylistSuggestions { .shared }
+
+    private var suggestionTitle: String {
+        guard let offer = suggestions.offer else { return "" }
+        return offer.playlists.count == 1 ? "Add to “\(offer.playlists[0].name)”?" : "Add to a Playlist?"
     }
 }
 
@@ -225,7 +253,7 @@ struct AddToPlaylistSheet: View {
                         Text("New Playlist…").foregroundStyle(Color.appAccent)
                     }
                 }
-                ForEach(RecentSources.shared.sorted(playlists)) { pl in
+                ForEach(PlaylistStore.shared.sortedByUse(playlists)) { pl in
                     let added = already.contains(pl.id)
                     Button {
                         if added {
@@ -256,7 +284,7 @@ struct AddToPlaylistSheet: View {
                 }
             }
             .listStyle(.plain)
-            .overlay { if loading { ProgressView() } }
+            .overlay { if loading && playlists.isEmpty { ProgressView() } }
             .navigationTitle("Add to a Playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -270,8 +298,12 @@ struct AddToPlaylistSheet: View {
         }
         .presentationDetents([.medium, .large])
         .task {
-            playlists = (try? await JellyfinClient.shared.items(["IncludeItemTypes": "Playlist", "SortBy": "SortName"],
-                                                                 cacheable: false)) ?? []
+            // At once from the device (sorted by last use on any device), then refreshed.
+            let store = PlaylistStore.shared
+            playlists = store.playlists
+            loading = !store.loaded
+            await store.refresh()
+            playlists = store.playlists
             loading = false
         }
         .task {
@@ -291,6 +323,7 @@ struct AddToPlaylistSheet: View {
             do {
                 let ids = try await JellyfinClient.shared.tracks(for: item).map(\.id)
                 try await JellyfinClient.shared.addToPlaylist(playlist.id, ids: ids)
+                ids.forEach(PlaylistSuggestions.shared.forget)
                 ToastCenter.shared.show("Added to “\(playlist.title)”", systemImage: "text.badge.checkmark")
             } catch {
                 ToastCenter.shared.error(error)

@@ -204,6 +204,9 @@
   .empty { color: var(--dim); padding: 40px 10px; text-align: center; }
   .spin { width: 26px; height: 26px; border: 3px solid color-mix(in srgb, var(--dim) 40%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: rot .7s linear infinite; margin: 50px auto; }
   @keyframes rot { to { transform: rotate(360deg); } }
+  .find { max-width: 360px; margin: 4px 0 12px; }
+  .netwait { position: fixed; left: 50%; bottom: calc(var(--bar-h) + 20px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: var(--panel2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; box-shadow: var(--shadow); z-index: 98; font-weight: 600; }
+  .netwait .spin { width: 16px; height: 16px; border-width: 2px; margin: 0; }
 
   /* mobile bottom nav */
   nav.bottom { display: none; }
@@ -291,6 +294,16 @@ function track(i) {
     duration: (i.RunTimeTicks || 0) / 1e7, fav: !!(i.UserData || {}).IsFavorite,
     childCount: i.ChildCount, year: i.ProductionYear, index: i.IndexNumber,
   };
+}
+
+// Searching inside a list: no accents, no case, punctuation as spaces; every word must be in the
+// title, an artist (featured ones too) or the album — in any order.
+const fold = (t) => (t || "").normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function matches(s, q) {
+  const words = fold(q).split(" ").filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold([s.name, s.artistLine, s.album, ...(s.artists || []).map((a) => a.name)].join(" "));
+  return words.every((w) => hay.includes(w));
 }
 
 function artUrl(it, px) {
@@ -784,8 +797,14 @@ async function viewDetail(view, kind, id) {
           ${canCover ? `<button class="btn" id="coverbtn">${ICON.plus} Cover</button>
             <input type="file" id="coverfile" accept="image/jpeg,image/png,image/webp" style="display:none">` : ""}
           ${canShare ? `<button class="btn" id="sharebtn">${ICON.users || ICON.device} Partager</button>` : ""}</div></div>
-    </div><div class="rows" id="detrows"></div></div>`;
+    </div>${kind === "playlist" && songs.length > 8 ? `<label class="search find">${ICON.search}<input id="findpl" placeholder="Rechercher dans la playlist (titre, artiste, album)"></label>` : ""}<div class="rows" id="detrows"></div></div>`;
   fillRows(view.querySelector("#detrows"), songs, kind !== "artist");
+  view.querySelector("#findpl")?.addEventListener("input", (e) => {
+    const shown = songs.filter((s) => matches(s, e.target.value));
+    const box = view.querySelector("#detrows");
+    fillRows(box, shown, true);
+    if (!shown.length) box.innerHTML = `<div class="empty">Aucun titre ne correspond à « ${esc(e.target.value)} ».</div>`;
+  });
   view.querySelector("#playall").onclick = () => player.playList(songs, 0, { name: head.name });
   view.querySelector("#shufall").onclick = () => player.playList(shuffle(songs.slice()), 0, { name: head.name, shuffled: true });
   view.querySelector("#sharebtn")?.addEventListener("click", () => openShare(id, head.name));
@@ -918,11 +937,56 @@ async function toggleFav(s, el) {
     s.fav = want;
     if (el) { el.classList.toggle("on", want); el.innerHTML = want ? ICON.heartf : ICON.heart; }
     connect.send({ type: "favorite", ids: [s.id], value: want });
+    if (want) offerPlaylists(s);
   } catch (e) { alert(e.message); }
 }
 
+// "Ajouter à X ?" after a favorite: when most of the main artist's other songs are already in one
+// or more playlists. Asked ahead (the song playing, the next one) so it shows at once.
+const suggestions = new Map();
+const suggestAsked = new Set();
+function prefetchSuggest(s) {
+  if (!s || s.fav || suggestions.has(s.id)) return;
+  suggestions.set(s.id, sx(`/api/me/playlist-suggestions/${s.id}`).catch(() => null));
+  if (suggestions.size > 200) suggestions.delete(suggestions.keys().next().value);
+}
+async function offerPlaylists(s) {
+  if (suggestAsked.has(s.id)) return;
+  const pending = suggestions.get(s.id) || sx(`/api/me/playlist-suggestions/${s.id}`).catch(() => null);
+  suggestions.delete(s.id);
+  const answer = await pending;
+  const pls = (answer && answer.playlists) || [];
+  if (!pls.length || !s.fav || document.querySelector("dialog[open]")) return;
+  suggestAsked.add(s.id);
+  const who = (answer.artist && answer.artist.name) || (s.artists[0] || {}).name || "cet artiste";
+  const one = pls.length === 1 ? pls[0] : null;
+  const dlg = $(`<dialog><div class="dlg"><h3>${one ? `Ajouter à « ${esc(one.name)} » ?` : "Ajouter à une playlist ?"}</h3>
+    <p style="color:var(--dim);margin:0 0 12px">La plupart des titres de ${esc(who)} sont dans ${pls.map((p) => `« ${esc(p.name)} »`).join(", ")}.</p>
+    ${pls.map((p) => `<div class="opt" data-pl="${p.id}"><div class="ic">${ICON.list}</div><div>${esc(p.name)} <span style="color:var(--dim)">· ${p.count}/${p.total} titres</span></div></div>`).join("")}
+    <div class="opt" data-no><div class="ic">${ICON.close || "✕"}</div><div>Pas maintenant</div></div>
+  </div></dialog>`);
+  document.body.appendChild(dlg); dlg.showModal();
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.querySelector("[data-no]").onclick = () => dlg.close();
+  dlg.querySelectorAll("[data-pl]").forEach((o) => o.onclick = async () => {
+    dlg.close();
+    try {
+      await jf(`/Playlists/${o.dataset.pl}/Items?Ids=${s.id}&userId=${sess.userId}`, { method: "POST" });
+      toast(`Ajouté à « ${pls.find((p) => p.id === o.dataset.pl).name} »`);
+    } catch (err) { alert(err.message); }
+  });
+}
+
 async function openTrackMenu(s) {
-  const pls = await jfItems({ IncludeItemTypes: "Playlist", SortBy: "SortName", Limit: "100" });
+  // The playlists used last (played from, added to — on any device) first.
+  const [all, recent] = await Promise.all([
+    jfItems({ IncludeItemTypes: "Playlist", SortBy: "SortName", Limit: "200" }),
+    sx("/api/me/playlists/recent").then((r) => (r && r.recent) || {}).catch(() => ({})),
+  ]);
+  const key = (id) => String(id).replace(/-/g, "").toLowerCase();
+  const pls = all.map((p, i) => ({ p, i, at: recent[key(p.id)] || 0 }))
+    .sort((a, b) => (b.at - a.at) || (a.i - b.i)).map((x) => x.p);
   const dlg = $(`<dialog><div class="dlg"><h3>Ajouter « ${esc(s.name)} » à…</h3>
     <div class="opt" data-fav><div class="ic">${s.fav ? ICON.heartf : ICON.heart}</div><div>${s.fav ? "Retirer des favoris" : "Ajouter aux favoris"}</div></div>
     ${pls.map((p) => `<div class="opt" data-pl="${p.id}"><div class="ic">${ICON.list}</div><div>${esc(p.name)}</div></div>`).join("")}
@@ -935,6 +999,27 @@ async function openTrackMenu(s) {
     catch (err) { alert(err.message); }
     dlg.close();
   });
+  dlg.addEventListener("close", () => dlg.remove());
+}
+
+// Is the server there? (a quick look, never longer than 5 s)
+async function serverReachable() {
+  if (!navigator.onLine) return false;
+  try { return (await fetch("/System/Info/Public", { cache: "no-store", signal: AbortSignal.timeout(5000) })).ok; }
+  catch { return false; }
+}
+
+// While playback waits for the network: a small "reconnecting" pill, and once per outage the popup.
+function netWait(on, alertNow) {
+  document.querySelector(".netwait")?.remove();
+  if (!on) { document.querySelector("dialog[data-net]")?.close(); return; }
+  document.body.appendChild($(`<div class="netwait"><div class="spin"></div>Pas de connexion · la lecture reprendra toute seule</div>`));
+  if (!alertNow || document.querySelector("dialog[open]")) return;
+  const dlg = $(`<dialog data-net><div class="dlg"><h3>Pas de connexion</h3>
+    <p style="color:var(--dim);margin:0 0 14px">La lecture est en pause et reprendra exactement là où elle s’est arrêtée dès que la connexion revient.</p>
+    <button class="btn primary" data-ok>OK</button></div></dialog>`);
+  document.body.appendChild(dlg); dlg.showModal();
+  dlg.querySelector("[data-ok]").onclick = () => dlg.close();
   dlg.addEventListener("close", () => dlg.remove());
 }
 
@@ -982,8 +1067,37 @@ const player = {
     this.audio.addEventListener("timeupdate", () => { this.tick(); });
     this.audio.addEventListener("play", () => { this.renderBar(); this.broadcast(); setMedia(this); });
     this.audio.addEventListener("pause", () => { this.renderBar(); this.broadcast(); });
-    this.audio.addEventListener("error", () => { if (this.current) this.next(true); });
+    // A song that can't load: the network (pause right here, wait, resume) or the song (next).
+    this.audio.addEventListener("error", () => { if (this.current) this.failed(); });
+    window.addEventListener("offline", () => { if (this.current && !this.audio.paused) this.waitNetwork(this.audio.currentTime, true); });
+    window.addEventListener("online", () => { if (this.waiting) this.retryNetwork(); });
   },
+  async failed() {
+    if (this.waiting) return;
+    const t = this.lastTime || 0;
+    if (await serverReachable()) { this.next(true); return; }
+    this.waitNetwork(t, true);
+  },
+  waitNetwork(t, wasPlaying) {
+    const first = !this.waiting;
+    this.waiting = { t, wasPlaying };
+    this.audio.pause();
+    netWait(true, first);
+    clearTimeout(this._waitTimer);
+    this._waitTimer = setTimeout(() => this.retryNetwork(), 4000);
+  },
+  async retryNetwork() {
+    clearTimeout(this._waitTimer);
+    if (!this.waiting) return;
+    if (await serverReachable()) {
+      const w = this.waiting;
+      this.endWait();
+      this.load(w.wasPlaying, w.t);  // the very same song, from where it stopped
+    } else {
+      this._waitTimer = setTimeout(() => this.retryNetwork(), 4000);
+    }
+  },
+  endWait() { clearTimeout(this._waitTimer); this.waiting = null; netWait(false); },
   get current() { return this.queue[this.index] || null; },
 
   playList(list, i, ctx) {
@@ -991,16 +1105,23 @@ const player = {
     connect.claim();
     this.load(true);
   },
-  load(autoplay) {
+  load(autoplay, at) {
     const s = this.current; if (!s) return;
+    if (this.waiting) this.endWait();
     this.psid = "web" + Date.now() + Math.floor(Math.random() * 1e4);
-    this.reported = false;
     this.audio.src = audioUrl(s.id);
+    if (at) this.audio.addEventListener("loadedmetadata", () => { this.audio.currentTime = at; }, { once: true });
     if (autoplay) this.audio.play().catch(() => {});
     this.renderBar(); this.markPlaying(); setMedia(this);
-    this.report();
+    if (!at) { this.reported = false; this.report(); }  // resumed after a drop: not a new play
+    prefetchSuggest(s);
+    prefetchSuggest(this.queue[this.index + 1]);
   },
-  toggle() { if (!this.current) return; this.audio.paused ? this.audio.play().catch(() => {}) : this.audio.pause(); },
+  toggle() {
+    if (!this.current) return;
+    if (this.waiting) { this.endWait(); return; }  // paused by hand: no automatic restart
+    this.audio.paused ? this.audio.play().catch(() => {}) : this.audio.pause();
+  },
   next(auto) {
     if (this.repeat === "one" && auto) { this.audio.currentTime = 0; this.audio.play().catch(() => {}); return; }
     if (this.index < this.queue.length - 1) this.index++;
@@ -1045,6 +1166,7 @@ const player = {
     const fill = bar.querySelector(".seek .fill"), knob = bar.querySelector(".seek .knob");
     if (fill) { const p = d ? (c / d) * 100 : 0; fill.style.width = p + "%"; if (knob) knob.style.left = p + "%"; }
     const cur = bar.querySelector(".t-cur"); if (cur) cur.textContent = fmt(c);
+    if (c > 0) this.lastTime = c;
     if (!this.reported && c > 20) { this.reported = true; }
     this._progCount = (this._progCount || 0) + 1;
     if (this._progCount % 8 === 0) this.broadcast(true);

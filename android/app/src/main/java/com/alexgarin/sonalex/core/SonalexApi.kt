@@ -332,6 +332,17 @@ object SonalexApi {
     suspend fun playlistsContaining(itemId: String): Set<String> =
         fetch<PlaylistsContaining>("/api/me/playlists/containing/$itemId", timeout = 30.0).playlistIds.toSet()
 
+    @kotlinx.serialization.Serializable
+    data class RecentPlaylists(val recent: Map<String, Double> = emptyMap())
+
+    /** When each playlist was last used (played from, added to) on any of the user's devices (ms). */
+    suspend fun recentPlaylists(): Map<String, Long> =
+        fetch<RecentPlaylists>("/api/me/playlists/recent", timeout = 15.0).recent.mapValues { (it.value * 1000).toLong() }
+
+    /** Playlists that already hold most of this song's main artist's songs (asked on ★). */
+    suspend fun playlistSuggestions(itemId: String): PlaylistSuggestion =
+        fetch("/api/me/playlist-suggestions/$itemId", timeout = 60.0)
+
     /**
      * Tells the server a playlist changed so it updates Spotify right away. Fire-and-forget: never
      * fails the edit (the server also catches up every 5 min and at night).

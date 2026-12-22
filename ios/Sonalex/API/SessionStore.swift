@@ -74,6 +74,8 @@ final class SessionStore {
         JellyfinClient.shared.invalidateCache()
         FavoritesStore.shared.reset()
         ListenLater.shared.reset()
+        PlaylistStore.shared.reset()
+        PlaylistSuggestions.shared.reset()
         PlaylistNames.shared.reset()
         PlaylistSharing.shared.reset()
         MixStore.shared.reset()

@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.alexgarin.sonalex.core.PlaylistStore
 import com.alexgarin.sonalex.core.Community
 import com.alexgarin.sonalex.core.JellyfinClient
 import com.alexgarin.sonalex.core.Notifier
@@ -73,6 +74,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (SessionStore.session != null) lifecycleScope.launch { PlaylistStore.refresh() }
         // Back from the Spotify page without signing in: give up waiting.
         if (SpotifyConnect.isWaiting) lifecycleScope.launch {
             delay(1_500)
@@ -101,6 +103,9 @@ class MainActivity : ComponentActivity() {
             Connectivity.start()
             SocialReporter.start()
             ServerFeatures.refresh()
+            // The playlists: shown at once from the cache everywhere, refreshed (and the server's
+            // "last used" dates for sorting) in the background.
+            launch { PlaylistStore.refresh(force = true) }
             Community.startPresence()
             ConnectManager.start()
             PlaylistNames.load()

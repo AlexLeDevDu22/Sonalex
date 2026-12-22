@@ -20,7 +20,7 @@ struct MacRootView: View {
 
     @State private var selection: Section? = .home
     @State private var panel: Panel? = nil
-    @State private var playlists: [Item] = []
+    private var playlists: [Item] { PlaylistStore.shared.playlists }
 
     var body: some View {
         @Bindable var player = player
@@ -69,9 +69,7 @@ struct MacRootView: View {
             configureWindow()
         }
         .task(id: LibrarySync.shared.version) {
-            playlists = (try? await JellyfinClient.shared.items(
-                ["IncludeItemTypes": "Playlist", "SortBy": "DateCreated,SortName", "SortOrder": "Descending"],
-                cacheable: false)) ?? playlists
+            await PlaylistStore.shared.refresh(force: true)
         }
     }
 
@@ -102,7 +100,7 @@ struct MacRootView: View {
             }
             if !playlists.isEmpty {
                 SwiftUI.Section("Playlists") {
-                    ForEach(RecentSources.shared.sorted(playlists)) { pl in
+                    ForEach(PlaylistStore.shared.sortedByUse(playlists)) { pl in
                         Label(pl.title, systemImage: "music.note.list")
                             .lineLimit(1)
                             .tag(Section.playlist(pl))

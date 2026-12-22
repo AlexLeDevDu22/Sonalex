@@ -47,6 +47,8 @@ import com.alexgarin.sonalex.core.ItemKind
 import com.alexgarin.sonalex.core.JellyfinClient
 import com.alexgarin.sonalex.core.ListenLater
 import com.alexgarin.sonalex.core.MixStore
+import com.alexgarin.sonalex.core.PlaylistStore
+import com.alexgarin.sonalex.core.PlaylistSuggestions
 import com.alexgarin.sonalex.core.ServerFeatures
 import com.alexgarin.sonalex.core.SongCredits
 import com.alexgarin.sonalex.core.SonalexApi
@@ -209,15 +211,12 @@ fun ItemMenuSheet(request: MenuRequest, onDismiss: () -> Unit) {
 /** Sheet listing playlists to add a song / album / playlist to. */
 @Composable
 fun AddToPlaylistSheet(item: Item, onDismiss: () -> Unit) {
-    var playlists by remember { mutableStateOf<List<Item>?>(null) }
     var showNew by remember { mutableStateOf(false) }
     // Playlists that already have this song: shown with a check, and not added to again.
     var already by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(Unit) {
-        playlists = runCatching {
-            JellyfinClient.items(mapOf("IncludeItemTypes" to "Playlist", "SortBy" to "SortName"), cacheable = false)
-        }.getOrDefault(emptyList())
-    }
+    // At once from the cache (offline too), then refreshed; the latest used on any device first.
+    LaunchedEffect(Unit) { PlaylistStore.refresh() }
+    val playlists = if (PlaylistStore.loaded) PlaylistStore.sortedByUse(PlaylistStore.playlists).also { PlaylistStore.version } else null
     LaunchedEffect(Unit) {
         // A song from the library: where is it already? (the server also refuses repeats).
         if (item.isSong && !item.isExternal && ServerFeatures.companion) {
@@ -235,6 +234,7 @@ fun AddToPlaylistSheet(item: Item, onDismiss: () -> Unit) {
             try {
                 val ids = JellyfinClient.tracks(item).map { it.id }
                 JellyfinClient.addToPlaylist(playlist.id, ids)
+                ids.forEach(PlaylistSuggestions::forget)
                 ToastCenter.show("Added to “${playlist.displayTitle}”", Sym.addedToPlaylist)
             } catch (e: Exception) {
                 ToastCenter.error(e)
@@ -255,7 +255,7 @@ fun AddToPlaylistSheet(item: Item, onDismiss: () -> Unit) {
             }
             val list = playlists
             if (list == null) item { LoadingView() }
-            else items(RecentSources.sorted(list), key = { it.id }) { pl ->
+            else items(list, key = { it.id }) { pl ->
                 val added = pl.id in already
                 Row(Modifier.fillMaxWidth()
                     .rowClickable {
@@ -393,6 +393,44 @@ fun CreditsSheet(track: Item, onDismiss: () -> Unit) {
 // MARK: - Unstable network
 
 /** Unstable network and songs not on the device: play only the downloaded ones, or try all? */
+/** After ★: most of this artist's songs are already in these playlists — add this one there too? */
+@Composable
+fun PlaylistSuggestionDialog(offer: PlaylistSuggestions.Offer) {
+    val single = offer.playlists.singleOrNull()
+    AlertDialog(
+        onDismissRequest = { PlaylistSuggestions.offer = null },
+        containerColor = Theme.colors.elevated,
+        title = { Text(single?.let { "Add to “${it.name}”?" } ?: "Add to a Playlist?", style = Type.headline) },
+        text = {
+            val names = offer.playlists.joinToString(", ") { "“${it.name}”" }
+            val who = offer.artist.ifEmpty { "this artist" }
+            Text("Most of $who’s songs are in $names.", style = Type.subheadline)
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                for (pl in offer.playlists) {
+                    TextButton(onClick = { PlaylistSuggestions.accept(pl, offer) }) {
+                        Text(if (single != null) "Add" else "Add to “${pl.name}”", color = Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                TextButton(onClick = { PlaylistSuggestions.offer = null }) { Text("Not Now", color = Accent) }
+            }
+        },
+    )
+}
+
+/** The network dropped while a streamed song played: it waits, paused, right where it was. */
+@Composable
+fun NetworkLostDialog() {
+    AlertDialog(
+        onDismissRequest = { PlayerManager.networkAlert = false },
+        containerColor = Theme.colors.elevated,
+        title = { Text("No Connection", style = Type.headline) },
+        text = { Text("Playback is paused and picks up right where it stopped as soon as the connection is back.", style = Type.subheadline) },
+        confirmButton = { TextButton(onClick = { PlayerManager.networkAlert = false }) { Text("OK", color = Accent, fontWeight = FontWeight.SemiBold) } },
+    )
+}
+
 @Composable
 fun OfflineChoiceDialog(choice: PlayerManager.OfflineChoice) {
     AlertDialog(

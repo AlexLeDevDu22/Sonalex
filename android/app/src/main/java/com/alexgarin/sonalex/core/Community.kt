@@ -457,6 +457,9 @@ object Notifier {
 object SocialReporter {
     private var job: Job? = null
     private var current: Item? = null
+    /** Where the song was played from ("playlist:…"): the server keeps when each playlist was last used. */
+    private var source: String? = null
+    private var prefetched: String? = null
     private var listened = 0.0
     private var startedAt = System.currentTimeMillis()
     private const val MOMENT_KEY = "community.sentMoment"
@@ -481,8 +484,15 @@ object SocialReporter {
         if (track?.id != current?.id) {
             flush()
             current = track
+            source = player.sourceId
             listened = 0.0
             startedAt = System.currentTimeMillis()
+        }
+        // Ask ahead whether a ★ on this song (or the next) should offer a playlist: instant then.
+        if (track != null && track.id != prefetched) {
+            prefetched = track.id
+            PlaylistSuggestions.prefetch(track)
+            PlaylistSuggestions.prefetch(player.upcoming.firstOrNull()?.track)
         }
         if (track != null && player.isPlaying && !player.isBuffering) listened += 5
         if (!ServerFeatures.accounts) return
@@ -496,6 +506,7 @@ object SocialReporter {
         val body = mutableMapOf<String, Any>("title" to track.title, "artist" to track.artistLine, "listened" to listened,
             "duration" to track.duration, "at" to startedAt / 1000.0)
         if (!track.isExternal) body["itemId"] = track.id
+        source?.let { body["sourceId"] = it }
         track.album?.let { body["album"] = it }
         track.albumId?.let { body["artId"] = it }
         track.albumPrimaryImageTag?.let { body["artTag"] = it }

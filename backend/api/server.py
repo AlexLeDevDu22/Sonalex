@@ -186,6 +186,9 @@ async def save(key: str, body: SaveBody, a: Auth = Depends(online)):
         item = await run_in_threadpool(saver.save, key, body.favorite, body.playlistId, a.headers, a.user_id)
         if body.playlistId:
             _push_playlist(a, body.playlistId)
+            from . import playlist_index
+            playlist_index.used(a.user_id, body.playlistId)
+            playlist_index.changed(a.user_id, body.playlistId)
     except LookupError as e:
         raise HTTPException(404, str(e))
     except Exception as e:
@@ -299,6 +302,10 @@ async def playlist_add_passthrough(playlist_id: str, request: Request, a: Auth =
             return Response(status_code=204, headers={"X-Sonalex-Skipped": str(skipped)})
         params = {**q, ids_key: ",".join(keep)} if ids_key else q
         r = jf_request("POST", f"/Playlists/{playlist_id}/Items", headers=a.headers, params=params)
+        if r.ok:
+            from . import playlist_index
+            playlist_index.used(a.user_id, playlist_id)
+            playlist_index.changed(a.user_id, playlist_id)
         if skipped:
             print(f"[playlist] {playlist_id}: {skipped} already there, not added again")
         return Response(r.content, r.status_code, media_type=r.headers.get("content-type"),
@@ -307,11 +314,28 @@ async def playlist_add_passthrough(playlist_id: str, request: Request, a: Auth =
     return await run_in_threadpool(work)
 
 
+@app.get("/api/me/playlists/recent")
+async def playlists_recent(a: Auth = Depends(auth)):
+    """When each of the user's playlists was last used (played from, added to) on any device:
+    {"recent": {playlist id (no dashes, lowercase): unix time}}."""
+    from . import playlist_index
+    playlist_index.warm(a.headers, a.user_id)  # the favorite → playlist suggestions answer fast
+    return {"recent": await run_in_threadpool(playlist_index.recent, a.user_id)}
+
+
+@app.get("/api/me/playlist-suggestions/{item_id}")
+async def playlist_suggestions(item_id: str, a: Auth = Depends(auth)):
+    """Playlists to offer when this song is added to the favorites: those already holding most
+    of its main artist's other songs. {"artist": {id, name}, "playlists": [{id, name, count, total}]}"""
+    from . import playlist_index
+    return await run_in_threadpool(playlist_index.suggestions, item_id, a.headers, a.user_id)
+
+
 @app.get("/api/me/playlists/containing/{item_id}")
 async def playlists_containing(item_id: str, a: Auth = Depends(auth)):
     """The user's playlists that already have this song (for the "Add to a Playlist" sheet)."""
-    from . import playlist_guard
-    ids = await run_in_threadpool(playlist_guard.containing, item_id, a.headers, a.user_id)
+    from . import playlist_index
+    ids = await run_in_threadpool(playlist_index.containing, item_id, a.headers, a.user_id)
     return {"playlistIds": ids}
 
 
@@ -508,6 +532,8 @@ def warm_up():
     from . import social
 
     social.init()
+    from . import playlist_index
+    playlist_index.init()
     accounts.bootstrap()
     if SPOTIFY_SYNC:
         LIVE.start()

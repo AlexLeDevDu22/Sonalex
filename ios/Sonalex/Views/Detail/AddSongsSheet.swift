@@ -17,10 +17,7 @@ struct AddSongsSheet: View {
     private var shown: [Item] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return songs }
-        return songs.filter {
-            $0.title.localizedCaseInsensitiveContains(q) || $0.artistLine.localizedCaseInsensitiveContains(q)
-                || ($0.album ?? "").localizedCaseInsensitiveContains(q)
-        }
+        return songs.filter { $0.matches(q) }
     }
 
     var body: some View {

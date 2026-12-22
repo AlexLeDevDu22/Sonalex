@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alexgarin.sonalex.core.PlaylistSuggestions
 import com.alexgarin.sonalex.core.Sym
 import com.alexgarin.sonalex.player.ConnectManager
 import com.alexgarin.sonalex.player.PlayerManager
@@ -115,6 +116,8 @@ fun MainScaffold() {
         AppRouter.addToPlaylist?.let { AddToPlaylistSheet(it) { AppRouter.addToPlaylist = null } }
         AppRouter.credits?.let { CreditsSheet(it) { AppRouter.credits = null } }
         PlayerManager.offlineChoice?.let { OfflineChoiceDialog(it) }
+        PlaylistSuggestions.offer?.let { PlaylistSuggestionDialog(it) }
+        if (PlayerManager.networkAlert) NetworkLostDialog()
         ToastOverlay()
     }
 }

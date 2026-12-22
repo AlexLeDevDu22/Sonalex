@@ -26,12 +26,17 @@ struct PlaylistView: View {
     private var canEdit: Bool { PlaylistSharing.shared.canEdit(playlist.id) }
     private var sharedBy: SharedPlaylistInfo? { PlaylistSharing.shared.sharedBy(playlist.id) }
 
-    /// The rows to show: everything, or what matches the in-playlist search.
+    /// Offline, only the songs on this device are listed (the others can't play).
+    private var available: [Item] {
+        guard Connectivity.shared.isOffline else { return tracks }
+        return tracks.filter { player.isPlayableOffline($0) }
+    }
+
+    /// The rows to show: everything, or what matches the in-playlist search (title, any artist,
+    /// album; accents and case ignored).
     private var shown: [Item] {
-        guard !search.isEmpty else { return tracks }
-        return tracks.filter {
-            $0.title.localizedCaseInsensitiveContains(search) || $0.artistLine.localizedCaseInsensitiveContains(search)
-        }
+        guard !search.isEmpty else { return available }
+        return available.filter { $0.matches(search) }
     }
 
     var body: some View {
@@ -59,6 +64,14 @@ struct PlaylistView: View {
 
             if loading {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40).listRowSeparator(.hidden)
+            } else if Connectivity.shared.isOffline && available.isEmpty && !tracks.isEmpty {
+                Text("No connection, and none of these songs is on this device.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 30)
+                    .listRowSeparator(.hidden)
             } else if tracks.isEmpty {
                 Text("This playlist is empty.")
                     .font(.subheadline)
@@ -85,8 +98,9 @@ struct PlaylistView: View {
                     .listRowSeparator(.hidden)
             }
 
-            if !tracks.isEmpty {
-                Text("\(Format.songCount(tracks.count)), \(Format.totalDuration(tracks.reduce(0) { $0 + $1.duration }))")
+            if !available.isEmpty {
+                Text((available.count < tracks.count ? "Offline · " : "")
+                     + "\(Format.songCount(available.count)), \(Format.totalDuration(available.reduce(0) { $0 + $1.duration }))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .listRowSeparator(.hidden)
@@ -180,15 +194,20 @@ struct PlaylistView: View {
                     .font(.title3)
                     .foregroundStyle(.secondary)
             }
-            PlayShuffleButtons(onPlay: { player.play(tracks, shuffle: false, source: title, sourceId: playlist.playbackSourceId) },
-                               onShuffle: { player.play(tracks, shuffle: true, source: title, sourceId: playlist.playbackSourceId) },
-                               ready: !tracks.isEmpty)
+            PlayShuffleButtons(onPlay: { player.play(available, shuffle: false, source: title, sourceId: playlist.playbackSourceId) },
+                               onShuffle: { player.play(available, shuffle: true, source: title, sourceId: playlist.playbackSourceId) },
+                               ready: !available.isEmpty)
                 .padding(.top, 16)
-                .disabled(!loading && tracks.isEmpty)
+                .disabled(!loading && available.isEmpty)
         }
     }
 
     private func load() async {
+        // At once from the last answer (works offline), then fresh from the server.
+        if tracks.isEmpty, let cached = JellyfinClient.shared.cachedPlaylistTracks(playlist.id) {
+            tracks = Array(cached.reversed())
+            loading = false
+        }
         if let t = try? await JellyfinClient.shared.playlistTracks(playlist.id) {
             // Newest additions on top (Jellyfin returns playlist items oldest-first), so the songs
             // just added are reachable straight away without scrolling to the bottom.

@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.alexgarin.sonalex.core.PlaylistStore
 import com.alexgarin.sonalex.core.DailyPicks
 import com.alexgarin.sonalex.core.Item
 import com.alexgarin.sonalex.core.JellyfinClient
@@ -148,7 +149,7 @@ fun HomeScreen() {
                 MomentFavorite.current?.let { moment -> item("moment") { MomentFavoriteCard(moment, MomentFavorite.weekCount) } }
                 item("friends") { FriendsShelf() }
                 if (model.playlists.isNotEmpty()) item("playlists") {
-                    Section { Shelf("Your Playlists", Route.Playlists) { items(RecentSources.sorted(model.playlists), key = { it.id }) { ItemCard(it) } } }
+                    Section { Shelf("Your Playlists", Route.Playlists) { items(PlaylistStore.sortedByUse(model.playlists).also { PlaylistStore.version }, key = { it.id }) { ItemCard(it) } } }
                 }
                 model.daily?.takeIf { it.artist != null }?.let { picks -> item("daily") { Section { DailyArtistsSection(picks) } } }
                 item("picks") { Section { TopPicks(model) } }

@@ -129,6 +129,7 @@ def main():
             results["Mix"] = _phase("Analyse Mix (tempo, temps, tonalité)", maintenance.analyze_for_mix)
         results["Paroles"] = _phase("Paroles manquantes", maintenance.fetch_missing_lyrics)
         results["Paroles synchronisées"] = _phase("Paroles synchronisées", maintenance.upgrade_plain_lyrics)
+        results["Featurings"] = _phase("Artistes en featuring", maintenance.repair_featured_artists)
 
     failed = [k for k, ok in results.items() if not ok]
     print("\n=== Terminé " + ("✅" if not failed else f"avec erreurs : {', '.join(failed)} ❌") + " ===")

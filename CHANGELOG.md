@@ -3,6 +3,76 @@
 Store release notes live in [`docs/app-store/releases/`](docs/app-store/releases/).
 Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/project.yml`.
 
+## 1.4 (build 6) — Instant playlists, offline playlists, "Add to …?" after a favorite, no skips when the network drops
+Every change ships on **iOS, Android and the web app** (the lock screen is Mac only).
+
+Playlists
+- **Playlists show at once**, on every screen (library, sidebar on the Mac, Home, the Add to a
+  Playlist picker): the last list kept on the device is shown immediately, offline too, and
+  refreshed in the background. Adding a song no longer wipes the whole cache (only that
+  playlist's songs are refreshed), so the other playlists stay instant and available offline.
+- **Offline, a playlist still opens — with only the songs on the device**: the count says
+  "Offline · N songs", Play / Shuffle play those, and a playlist with none of them says so.
+- **Add to a Playlist is sorted by recently used — on any device**: the server remembers when each
+  playlist was last played from or added to (`/api/me/playlists/recent`), so the Mac (Catalyst),
+  the iPhone, Android and the web show the same order.
+- **"Add to X?" after ★**: when you favorite a song and most of its main artist's other songs are
+  already in one or more of your playlists, a popup offers to add it there too (up to three,
+  with "Not Now"). It's asked ahead — for the song playing and the next one — so it shows at
+  once; never twice for the same song, never for a playlist that already has it, never for
+  Listen Later or a friend's read-only playlist (`/api/me/playlist-suggestions/{id}`).
+
+Search
+- **Finding a song in a playlist by artist works**: the search looks at the title, every artist
+  (featured ones included), the album artist and the album, ignores accents, case and
+  punctuation ("beyonce" finds Beyoncé, "ac dc" finds AC/DC) and takes the words in any order.
+  Same in Add Songs, the artists list (iOS, Android) and the web app's new "search in playlist".
+
+Featured artists
+- **Featured artists were missing on older songs** (only the main artist showed): files
+  downloaded before mid-October were tagged with the main artist alone (a few hundred songs). A repair
+  (`utils/repair_featured_artists.py`) fills in the featured artists from the song's Deezer
+  version (title, main artist and length must match) or from "(feat. …)" in the title, then
+  rescans Jellyfin; it now also runs every night (Full refresh → "Artistes en featuring").
+
+Playback on a bad connection
+- **No more skipping or jumping when the network drops**: a streamed song that stalls or fails now
+  makes the app ask the server first. The server answers → the song itself is broken, next one
+  (as before). No answer → playback **pauses right where it was, with a spinner and a "No
+  Connection" popup** (once per outage), and **resumes by itself at the same spot** as soon as
+  the server answers again. Pausing by hand stops the wait; choosing another song plays it (the
+  downloaded ones offline). iOS, Android and the web player alike.
+
+Speed (iOS first)
+- Always-fresh lists (favorites…) show their last answer at once while the new one loads; playlist
+  pages open from the cache; the playlist list, recents and suggestions are fetched in the
+  background at launch and when the app comes back.
+
+Mac lock screen (redesigned)
+- **A new design, worked out on mock-ups at every screen size first**: Apple Music's full-screen
+  player. The big cover on the left, with the title, artist, progress and controls right under it,
+  aligned to it; the lyrics alone on the right, large; the clock top right. Without lyrics,
+  everything is centered.
+- **Responsive**: every size comes from the screen (one design unit), from a 13" MacBook to a
+  5K or ultrawide display — no fixed sizes, and the layout glides to its new place when lyrics
+  arrive or another device starts playing.
+- **A calmer, richer backdrop**: the cover dissolved into large fields of color with four soft pools
+  of light in its colors, slowly drifting — no rings, dust or blinking halo. The cover lights the
+  backdrop under it; only songs that hit make it breathe, a little.
+- **Lyrics like Apple Music**: lines further from the one being sung are dimmer and softly out of
+  focus, instrumental breaks show three breathing dots, and the word-by-word effects stay (smooth
+  fill for calm songs, punching words for rap).
+- **Plain glyph controls** (no circles), dimmed when the mouse is still but never hidden; the star
+  sits at the end of the title row.
+- **The login area**: the backdrop now darkens into the bottom of the screen instead of revealing
+  macOS's wallpaper under a hard edge, and clears completely the moment the mouse moves or a key
+  is pressed.
+
+Server
+- New: `GET /api/me/playlists/recent`, `GET /api/me/playlist-suggestions/{itemId}`; play reports
+  take an optional `sourceId` ("playlist:…"); `/api/me/playlists/containing/{id}` uses a cached,
+  lighter index (re-checked on every hit).
+
 ## 1.4 (build 5) — Android app, friends' songs everywhere, no duplicates, steadier online music
 Android
 - **A native Android app**, a clone of the iOS one (Kotlin + Jetpack Compose + Media3), **free software

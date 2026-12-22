@@ -137,7 +137,11 @@ final class FavoritesStore {
         overrides[item.id] = newValue
         PlayerManager.shared.syncRemoteCommandState()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if newValue { ListenLater.shared.remove(item.id) }  // a favourite doesn't belong in "Listen Later"
+        if newValue {
+            ListenLater.shared.remove(item.id)  // a favourite doesn't belong in "Listen Later"
+            // Most of this artist's songs are in "Rap FR"? Offer to add it there too.
+            PlaylistSuggestions.shared.favorited(item)
+        }
         withBackgroundWrite("favorite") {
             do {
                 do {
@@ -182,6 +186,7 @@ final class FavoritesStore {
                 PlayerManager.shared.replaceTrack(key: key, with: saved)
                 PlayerManager.shared.syncRemoteCommandState()
                 ToastCenter.shared.show("Added to Favorites", systemImage: "star.fill")
+                PlaylistSuggestions.shared.favorited(saved)
             } catch {
                 self.overrides[item.id] = nil
                 ToastCenter.shared.error(error)
@@ -206,6 +211,10 @@ final class ListenLater {
     /// The "Listen Later" playlist, found by name (or created, private, on demand).
     func playlistId(create: Bool = true) async -> String? {
         if let id = cachedId { return id }
+        if let known = PlaylistStore.shared.playlists.first(where: { $0.title == Self.name }) {
+            cachedId = known.id
+            return known.id
+        }
         let lists = (try? await JellyfinClient.shared.items(
             ["IncludeItemTypes": "Playlist", "SortBy": "SortName"], cacheable: false)) ?? []
         if let existing = lists.first(where: { $0.title == Self.name }) {

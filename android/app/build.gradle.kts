@@ -23,7 +23,7 @@ android {
         minSdk = 24
         targetSdk = 34
         // Same numbers as the iOS app (ios/project.yml: MARKETING_VERSION / CURRENT_PROJECT_VERSION).
-        versionCode = 5
+        versionCode = 6
         versionName = "1.4"
         vectorDrawables { useSupportLibrary = true }
     }

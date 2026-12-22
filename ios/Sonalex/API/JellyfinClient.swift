@@ -158,6 +158,13 @@ final class JellyfinClient {
         return try Self.decoder.decode(T.self, from: data)
     }
 
+    /// The last answer kept for this GET, without touching the network (nil: never fetched).
+    /// Screens show it at once, then the fresh answer when it comes.
+    private func peek<T: Decodable>(_ path: String, _ query: [String: String]) -> T? {
+        guard let url = try? makeURL(path, query), let hit = cache.get(url.absoluteString) else { return nil }
+        return try? Self.decoder.decode(T.self, from: hit.data)
+    }
+
     private var userId: String { session?.userId ?? "" }
 
     // MARK: - Auth
@@ -298,10 +305,28 @@ final class JellyfinClient {
 
     /// One page of `/Items`; pass `StartIndex` / `Limit` in `q` and read `totalRecordCount`.
     func page(_ q: [String: String], cacheable: Bool = true) async throws -> ItemsResult {
+        try await get("/Items", pageQuery(q), cacheable: cacheable)
+    }
+
+    private func pageQuery(_ q: [String: String]) -> [String: String] {
         var query = ["userId": userId, "Recursive": "true", "Fields": Self.fields, "ImageTypeLimit": "1",
                      "EnableImageTypes": "Primary,Backdrop", "EnableTotalRecordCount": q["StartIndex"] == nil ? "false" : "true"]
         query.merge(q) { _, new in new }
-        return try await get("/Items", query, cacheable: cacheable)
+        return query
+    }
+
+    /// `items(q)`'s last answer, at once (nil: never fetched on this device).
+    func cachedItems(_ q: [String: String]) -> [Item]? {
+        cachedPage(q)?.items
+    }
+
+    func cachedPage(_ q: [String: String]) -> ItemsResult? {
+        peek("/Items", pageQuery(q))
+    }
+
+    /// `playlistTracks(id)`'s last answer, at once (offline too).
+    func cachedPlaylistTracks(_ playlistId: String) -> [Item]? {
+        (peek("/Playlists/\(playlistId)/Items", ["userId": userId, "Fields": Self.fields]) as ItemsResult?)?.items
     }
 
     func item(_ id: String) async throws -> Item {
@@ -424,17 +449,18 @@ final class JellyfinClient {
         // playlists visible to every user on the server.
         let data = try await send("/Playlists", method: "POST",
                                   body: ["Name": name, "Ids": ids, "UserId": userId, "MediaType": "Audio", "IsPublic": false],
-                                  invalidates: "Playlist")
+                                  invalidates: nil)
         struct Created: Decodable { var id: String? }
         let id = (try? Self.decoder.decode(Created.self, from: data))?.id
         if let id { SonalexAPI.shared.syncPlaylist(id) }
+        PlaylistStore.shared.changed(id)
         return id
     }
 
     /// Make a playlist private (owner only). Jellyfin needs the owner's own session to change this,
     /// so it runs from the app, not the server's admin key. Only `IsPublic` changes — items untouched.
     func setPlaylistPrivate(_ playlistId: String) async throws {
-        try await send("/Playlists/\(playlistId)", method: "POST", body: ["IsPublic": false])
+        try await send("/Playlists/\(playlistId)", method: "POST", body: ["IsPublic": false], invalidates: nil)
     }
 
     /// One-time cleanup: playlists created before this build defaulted to public (visible to every
@@ -446,27 +472,32 @@ final class JellyfinClient {
         guard let playlists = try? await items(["IncludeItemTypes": "Playlist", "SortBy": "SortName"], cacheable: false) else { return }
         // Send the name too so a terse update can't blank it; items stay untouched (no Ids sent).
         for pl in playlists {
-            try? await send("/Playlists/\(pl.id)", method: "POST", body: ["Name": pl.title, "IsPublic": false])
+            try? await send("/Playlists/\(pl.id)", method: "POST", body: ["Name": pl.title, "IsPublic": false],
+                            invalidates: nil)
         }
         UserDefaults.standard.set(true, forKey: key)
     }
 
     func addToPlaylist(_ playlistId: String, ids: [String]) async throws {
+        // Only this playlist's songs are stale (the others stay cached, for offline).
         try await send("/Playlists/\(playlistId)/Items", method: "POST",
-                       query: ["ids": ids.joined(separator: ","), "userId": userId], invalidates: "Playlist")
+                       query: ["ids": ids.joined(separator: ","), "userId": userId], invalidates: "/Playlists/\(playlistId)/")
         SonalexAPI.shared.syncPlaylist(playlistId)
+        PlaylistStore.shared.changed(playlistId)
     }
 
     func removeFromPlaylist(_ playlistId: String, entryIds: [String]) async throws {
         try await send("/Playlists/\(playlistId)/Items", method: "DELETE", query: ["entryIds": entryIds.joined(separator: ",")],
-                       invalidates: "Playlist")
+                       invalidates: "/Playlists/\(playlistId)/")
         SonalexAPI.shared.syncPlaylist(playlistId)
+        PlaylistStore.shared.changed(nil)
     }
 
     /// Only used for playlists.
     func deleteItem(_ id: String) async throws {
-        try await send("/Items/\(id)", method: "DELETE")
+        try await send("/Items/\(id)", method: "DELETE", invalidates: "/Playlists/\(id)/")
         SonalexAPI.shared.syncPlaylist(id)
+        PlaylistStore.shared.changed(nil)
     }
 
     // MARK: - Playback reporting (feeds "recently played" & play counts)
