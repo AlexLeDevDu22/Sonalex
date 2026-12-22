@@ -11,7 +11,7 @@ public protocol MenuBarBridge: NSObjectProtocol {
     func start(_ handler: @escaping (String) -> Void)
     /// id, title, artist, album, artworkURL (String), isPlaying, shuffle, isFavorite (Bool),
     /// repeat ("off" | "all" | "one"), elapsed, duration (Double, s), volume (0…1, of the device that
-    /// plays), upNext ([[id, title, artist]]), lyricsId + lyrics ([[t (s), x (text)]], synced lines),
+    /// plays), lyricsId + lyrics ([[t (s), x (text)]], synced lines),
     /// devices ([[id, name, kind (String), isPlaying, isThisDevice (Bool)]]).
     func update(_ info: [String: Any])
     /// The 4 live band levels (bass, low-mid, high-mid, treble; 0…1) of what plays now — on this

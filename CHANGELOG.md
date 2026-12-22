@@ -52,14 +52,14 @@ Mac
   note appears in the menu bar — the app keeps running, the music goes on and Atoll stays
   connected. Click it for a full player: cover, title, ★ favorite, a progress bar you can click
   or drag, shuffle · ⏮ ⏯ ⏭ · repeat, the volume, **Play On** (move the music from the iPhone to
-  this Mac in one click) and Up Next (click a song to play it). Right-click for a menu (Shuffle,
+  this Mac in one click) and a live spectrum in the cover's colors (no Up Next: no spoilers). Right-click for a menu (Shuffle,
   Repeat, Favorite, Play On ▸, Open Sonalex, Quit). It goes away as soon as the window is back.
 - **Lock screen player**: when the Mac locks, what's playing — on the Mac or on the iPhone —
   takes the whole screen (macOS's clock and Now Playing widget are covered; Sonalex draws its own
   clock): a GPU visualizer in the cover's colors driven by the **real spectrum** of the music
   (an aurora that flows faster with the sound, bars rising from the edges of the cover, ripples
   on the beats, a spectrum horizon, bokeh), the big cover that leans toward the mouse, the
-  **synced lyrics** filling as they're sung (or the album and Up Next), the progress, the
+  **synced lyrics** filling as they're sung (or the album), the progress, the
   controls (shuffle, ⏮ ⏯ ⏭, repeat, favorite) and where it plays. The mouse swirls the light,
   pushes the particles and shows the controls; typing brings the password area back through.
   On by default; Music Service → This Mac → **Lock Screen Player**. (Uses a private macOS API,

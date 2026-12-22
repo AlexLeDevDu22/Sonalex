@@ -101,7 +101,7 @@ final class NowPlayingExport {
         let signature = "\(track?.id ?? "")|\(isPlaying)|\(Int(elapsed))|\(Int(duration))|"
             + "\(connect.activeId ?? "")|\(connect.devices.map { "\($0.id):\($0.name):\($0.volume ?? -1)" }.joined(separator: ","))"
             + "|\(PlayerManager.shared.volume)|\(PlayerManager.shared.shuffle)|\(PlayerManager.shared.repeatMode)"
-            + "|\(track.map { FavoritesStore.shared.isFavorite($0) } ?? false)|\(PlayerManager.shared.upcoming.first?.id.uuidString ?? "")"
+            + "|\(track.map { FavoritesStore.shared.isFavorite($0) } ?? false)"
         guard signature != lastWritten else { return }
         lastWritten = signature
         MenuBarController.shared.update(track: track, isPlaying: isPlaying, elapsed: elapsed, duration: duration)
@@ -247,9 +247,6 @@ final class MenuBarController {
             "repeat": player.repeatMode.rawValue,
             "volume": volume,
             "isFavorite": track.map { FavoritesStore.shared.isFavorite($0) } ?? false,
-            "upNext": player.upcoming.prefix(4).map { e -> [String: Any] in
-                ["id": e.id.uuidString, "title": e.track.title, "artist": e.track.artistLine]
-            },
             // Synced lyrics of this song ([] while loading / when it has none).
             "lyricsId": lyricsFor ?? "",
             "lyrics": lyricsFor == track?.id ? lyrics : [],

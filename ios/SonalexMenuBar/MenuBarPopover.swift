@@ -31,14 +31,6 @@ struct PlayDevice: Identifiable, Hashable {
     }
 }
 
-struct UpNextEntry: Hashable {
-    let id: String
-    let title: String
-    let artist: String
-
-    var jumpCommand: String { "jump?id=\(id)" }
-}
-
 struct SyncedLine: Hashable {
     let time: Double
     let text: String
@@ -60,7 +52,6 @@ final class MenuBarModel {
     /// Volume of the device that plays (0…1).
     private(set) var volume: Double = 1
     private(set) var isFavorite = false
-    private(set) var upNext: [UpNextEntry] = []
     /// Synced lyrics of the current song (empty when it has none / not loaded yet).
     private(set) var lyrics: [SyncedLine] = []
     private(set) var artwork: ArtworkSet?
@@ -101,10 +92,6 @@ final class MenuBarModel {
         repeatMode = info["repeat"] as? String ?? "off"
         volume = info["volume"] as? Double ?? 1
         isFavorite = info["isFavorite"] as? Bool ?? false
-        upNext = (info["upNext"] as? [[String: Any]] ?? []).compactMap { e in
-            guard let id = e["id"] as? String else { return nil }
-            return UpNextEntry(id: id, title: e["title"] as? String ?? "", artist: e["artist"] as? String ?? "")
-        }
         var lines: [SyncedLine] = []
         if info["lyricsId"] as? String == id {
             for l in info["lyrics"] as? [[String: Any]] ?? [] {
@@ -298,7 +285,7 @@ final class SeekBar: NSView {
     }
 }
 
-/// A clickable row (device, Up Next): highlights under the mouse.
+/// A clickable row (a device): highlights under the mouse.
 final class HoverRow: NSView {
     private let onClick: () -> Void
     var highlighted = false { didSet { refresh() } }
@@ -340,7 +327,7 @@ final class HoverRow: NSView {
 // MARK: - Popover
 
 /// The player under the menu bar icon: cover, title, favorite, a progress bar you can drag,
-/// shuffle · ⏮ ⏯ ⏭ · repeat, the volume, where it plays and what's next.
+/// shuffle · ⏮ ⏯ ⏭ · repeat, the volume, where it plays, and a live spectrum (no Up Next: no spoilers).
 final class PlayerPopoverController: NSViewController {
     private let model: MenuBarModel
     private let send: (String) -> Void
@@ -364,12 +351,11 @@ final class PlayerPopoverController: NSViewController {
     private let volumeSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let volumeRow = NSStackView()
     private let devicesSection = NSStackView()
-    private let upNextSection = NSStackView()
+    private let spectrumView = MiniSpectrumView()
     private var scrubbing: Double?
     private var volumeEditedAt = Date.distantPast
     private var volumeSentAt = Date.distantPast
     private var devicesSignature = ""
-    private var upNextSignature = ""
     private var timer: Timer?
 
     init(model: MenuBarModel, send: @escaping (String) -> Void) {
@@ -460,7 +446,7 @@ final class PlayerPopoverController: NSViewController {
         volumeRow.spacing = 8
         volumeSlider.widthAnchor.constraint(equalTo: volumeRow.widthAnchor, constant: -48).isActive = true
 
-        for section in [devicesSection, upNextSection] {
+        for section in [devicesSection] {
             section.orientation = .vertical
             section.alignment = .leading
             section.spacing = 1
@@ -477,7 +463,7 @@ final class PlayerPopoverController: NSViewController {
         }
         let footer = NSStackView(views: [open, NSView(), quit])
 
-        let stack = NSStackView(views: [header, progressRow, transport, volumeRow, devicesSection, upNextSection,
+        let stack = NSStackView(views: [header, spectrumView, progressRow, transport, volumeRow, devicesSection,
                                         separator, footer])
         stack.orientation = .vertical
         stack.alignment = .centerX
@@ -485,7 +471,7 @@ final class PlayerPopoverController: NSViewController {
         stack.setCustomSpacing(8, after: progressRow)
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 12, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [header, progressRow, volumeRow, devicesSection, upNextSection, separator, footer] {
+        for v in [header, spectrumView, progressRow, volumeRow, devicesSection, separator, footer] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
@@ -508,12 +494,14 @@ final class PlayerPopoverController: NSViewController {
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickProgress() }
         }
+        spectrumView.start()
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
         timer?.invalidate()
         timer = nil
+        spectrumView.stop()
     }
 
     private func reload() {
@@ -549,7 +537,8 @@ final class PlayerPopoverController: NSViewController {
         volumeRow.isHidden = !hasSong
 
         reloadDevices()
-        reloadUpNext()
+        spectrumView.model = model
+        spectrumView.isHidden = !hasSong
         tickProgress()
         view.layoutSubtreeIfNeeded()
         preferredContentSize = view.fittingSize
@@ -577,27 +566,6 @@ final class PlayerPopoverController: NSViewController {
             state.isHidden = !device.isPlaying
             addRow(row, to: devicesSection, views: [icon, name, NSView(), state])
             row.toolTip = device.isPlaying ? "Playing here" : "Play on \(device.displayName)"
-        }
-    }
-
-    private func reloadUpNext() {
-        let entries = Array(model.upNext.prefix(3))
-        let signature = entries.map(\.id).joined(separator: ",")
-        guard signature != upNextSignature else { return }
-        upNextSignature = signature
-        upNextSection.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        upNextSection.isHidden = entries.isEmpty
-        guard !entries.isEmpty else { return }
-        upNextSection.addArrangedSubview(sectionHeader("Up Next"))
-        for entry in entries {
-            let row = HoverRow { [weak self] in self?.send(entry.jumpCommand) }
-            let title = label(.systemFont(ofSize: 12, weight: .medium))
-            title.stringValue = entry.title
-            let artist = label(.systemFont(ofSize: 12), color: .secondaryLabelColor)
-            artist.stringValue = entry.artist
-            artist.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            addRow(row, to: upNextSection, views: [title, artist])
-            row.toolTip = "Play \(entry.title)"
         }
     }
 
@@ -637,4 +605,78 @@ final class PlayerPopoverController: NSViewController {
 
     @objc private func openApp() { send("window") }
     @objc private func quitApp() { send("quit") }
+}
+
+/// The live spectrum of what plays (this Mac's audio, or the iPhone's through Connect), in the
+/// cover's colors: mirrored bars that move with the music while the popover is open.
+final class MiniSpectrumView: NSView {
+    weak var model: MenuBarModel?
+    private let fill = CAGradientLayer()
+    private let bars = CALayer()
+    private var barLayers: [CALayer] = []
+    private var timer: Timer?
+    private static let count = 32
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        fill.startPoint = CGPoint(x: 0, y: 0.5)
+        fill.endPoint = CGPoint(x: 1, y: 0.5)
+        fill.mask = bars
+        layer?.addSublayer(fill)
+        for _ in 0..<Self.count {
+            let bar = CALayer()
+            bar.backgroundColor = NSColor.white.cgColor
+            bars.addSublayer(bar)
+            barLayers.append(bar)
+        }
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 34).isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fill.frame = bounds
+        bars.frame = bounds
+        CATransaction.commit()
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.step() }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func step() {
+        guard let model else { return }
+        let engine = model.engine
+        engine.step(CACurrentMediaTime(), playing: model.isPlaying)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fill.colors = model.palette.prefix(3).map(\.cgColor)
+        let n = Self.count
+        let gap: CGFloat = 3
+        let w = (bounds.width - gap * CGFloat(n - 1)) / CGFloat(n)
+        let spectrum = engine.spectrum
+        for (i, bar) in barLayers.enumerated() {
+            // Mirrored: the bass in the middle, the highs at both ends.
+            let fromCenter = abs(Double(i) - Double(n - 1) / 2) / (Double(n) / 2)
+            let j = min(Int(fromCenter * Double(spectrum.count - 1) * 0.85), spectrum.count - 1)
+            let v = model.isPlaying ? spectrum[j] : 0
+            let h = max(3, bounds.height * CGFloat(v))
+            bar.frame = CGRect(x: CGFloat(i) * (w + gap), y: (bounds.height - h) / 2, width: w, height: h)
+            bar.cornerRadius = w / 2
+        }
+        CATransaction.commit()
+    }
 }

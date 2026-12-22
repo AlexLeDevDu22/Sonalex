@@ -103,7 +103,7 @@ Sonalex source anymore.
 | `sonalex://repeat` | next repeat mode (off → all → one) |
 | `sonalex://seek?position=42.5` | moves in the song (seconds) |
 | `sonalex://favorite` | adds / removes the current song from Favorites |
-| `sonalex://jump?id=<uuid>` | plays a song of Up Next (queue entry id, as the menu bar plug-in gets it) |
+| `sonalex://jump?id=<uuid>` | plays a song of the queue (queue entry id) |
 
 A transfer resumes **at the same point of the same song**, with the same queue. The device that
 was playing stops. The JSON is rewritten as soon as the server confirms (a few tenths of a second).
@@ -258,8 +258,8 @@ Pi (`player-debug.log`, `menuBarUnavailable` with the step and macOS's error).
 
 - **The menu bar icon** (the logo's note, drawn from `docs/app-store/tools/make_icon.py`'s
   shapes), shown only while the app has no open window (closed with the red button, not quit):
-  popover player (`MenuBarPopover.swift`: favorite, seek, shuffle / repeat, volume, Play On, Up
-  Next), right-click menu.
+  popover player (`MenuBarPopover.swift`: favorite, seek, shuffle / repeat, volume, Play On, a
+  live spectrum — never Up Next, no spoilers), right-click menu.
 - **The lock screen player** (`LockScreenPlayer.swift`, `LockScreenShader.swift`): on
   `com.apple.screenIsLocked` it puts two borderless panels into a SkyLight space at level 400
   (above the lock screen, like Atoll / SkyLightWindow) — a full-screen "stage" that takes no
@@ -272,6 +272,6 @@ Pi (`player-debug.log`, `menuBarUnavailable` with the step and macOS's error).
   FFT bars: this Mac's audio tap, or what the playing iPhone sends through Connect — `viz`
   messages carry `b` and `s`), the mouse position (`NSEvent.mouseLocation`: it moves the light,
   the particles, the cover's tilt and shows the controls) and the time since the last key press
-  (typing reveals the login area). Synced lyrics come with the bridge's `update` (`lyrics`).
+  (typing reveals the login area). Synced lyrics (else the album; never what's next) come with the bridge's `update` (`lyrics`).
   SkyLight is private API, loaded with `dlsym`: if a macOS release drops a symbol, the player just
   doesn't show. Keep it out of a Mac App Store submission.

@@ -778,7 +778,7 @@ final class LockStageView: NSView {
         CATransaction.commit()
     }
 
-    /// The column, top to bottom: "Playing on …", title, artist; the lyrics (or album + Up Next);
+    /// The column, top to bottom: "Playing on …", title, artist; the lyrics (or the album);
     /// and from the bottom: the controls' window, the progress.
     private func layoutColumn() {
         let col = geo.columnRect
@@ -915,9 +915,9 @@ final class LockStageView: NSView {
         CATransaction.commit()
     }
 
-    /// No synced lyrics: the album and what's next.
+    /// No synced lyrics: the album (never what's next: no spoilers).
     private func buildInfo() {
-        let key = "\(model.album)|\(model.upNext.prefix(3).map(\.id).joined())|\(Int(region.width))"
+        let key = "\(model.album)|\(Int(region.width))"
         guard key != infoKey else { return }
         infoKey = key
         infoLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -940,20 +940,6 @@ final class LockStageView: NSView {
         if !model.album.isEmpty {
             let font = NSFont.systemFont(ofSize: min(geo.cover * 0.045, 22), weight: .medium)
             add(text(model.album, font, NSColor.white.withAlphaComponent(0.55)), lineHeight(font), gap: 26)
-        }
-        let entries = model.upNext.prefix(3)
-        if !entries.isEmpty {
-            let header = NSFont.systemFont(ofSize: 12, weight: .bold)
-            add(text("UP NEXT", header, NSColor.white.withAlphaComponent(0.45), kern: 1.4), lineHeight(header), gap: 8)
-            let font = NSFont.systemFont(ofSize: min(geo.cover * 0.04, 19), weight: .semibold)
-            for e in entries {
-                let line = NSMutableAttributedString(attributedString: text(e.title, font, NSColor.white.withAlphaComponent(0.82)))
-                if !e.artist.isEmpty {
-                    line.append(text("  " + e.artist, NSFont.systemFont(ofSize: font.pointSize, weight: .regular),
-                                     NSColor.white.withAlphaComponent(0.45)))
-                }
-                add(line, lineHeight(font), gap: 6)
-            }
         }
     }
 
