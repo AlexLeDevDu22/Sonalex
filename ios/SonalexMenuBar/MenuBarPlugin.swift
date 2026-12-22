@@ -1,6 +1,5 @@
 import AppKit
 import ObjectiveC
-import SwiftUI
 
 /// The menu bar icon of the Mac app: a small player (cover, title, ⏮ ⏯ ⏭, where it plays) that
 /// shows up once the window is closed — the app keeps running, the music goes on and Atoll stays
@@ -32,9 +31,11 @@ final class MenuBarPlugin: NSObject, MenuBarBridge {
 
         popover.behavior = .transient
         popover.animates = true
-        popover.contentViewController = NSHostingController(rootView: MenuBarView(model: model) { [weak self] in
+        // AppKit only: in a Catalyst app SwiftUI is the iPad one (no NSHostingView), so a plug-in
+        // that uses SwiftUI's AppKit side doesn't even load.
+        popover.contentViewController = PlayerPopoverController(model: model) { [weak self] in
             self?.send($0)
-        })
+        }
 
         watchWindows()
         lockScreen = LockScreenPlayer(model: model) { [weak self] in self?.send($0) }
@@ -246,24 +247,36 @@ struct PlayDevice: Identifiable, Hashable {
     }
 }
 
+/// What plays, shared by the popover and the lock screen player. Plain AppKit: views register
+/// with `observe` and redraw themselves.
 @MainActor
-final class MenuBarModel: ObservableObject {
-    @Published var title = ""
-    @Published var artist = ""
-    @Published var album = ""
-    @Published var isPlaying = false
-    @Published var duration: Double = 0
-    @Published var artwork: NSImage?
+final class MenuBarModel {
+    private(set) var title = ""
+    private(set) var artist = ""
+    private(set) var album = ""
+    private(set) var isPlaying = false
+    private(set) var duration: Double = 0
+    private(set) var artwork: ArtworkSet?
     /// Colors of the cover (vivid first), for the lock screen player.
-    @Published var palette: [Color] = Palette.fallback
-    @Published var devices: [PlayDevice] = []
-    /// The screen went to sleep while locked: the lock screen player stops drawing.
-    @Published var lockScreenAsleep = false
+    private(set) var palette: [NSColor] = Palette.fallback
+    private(set) var devices: [PlayDevice] = []
     /// Elapsed time at `elapsedAt` (the bar moves on its own while playing).
-    @Published var elapsed: Double = 0
-    @Published var elapsedAt = Date()
+    private(set) var elapsed: Double = 0
+    private(set) var elapsedAt = Date()
     let engine = VisualizerEngine()
     private var artworkURL = ""
+    private var listeners: [UUID: () -> Void] = [:]
+
+    @discardableResult
+    func observe(_ listener: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        listeners[id] = listener
+        return id
+    }
+
+    func stopObserving(_ id: UUID) { listeners[id] = nil }
+
+    private func changed() { listeners.values.forEach { $0() } }
 
     func apply(_ info: [String: Any]) {
         title = info["title"] as? String ?? ""
@@ -279,19 +292,28 @@ final class MenuBarModel: ObservableObject {
                               isPlaying: d["isPlaying"] as? Bool ?? false, isThisDevice: d["isThisDevice"] as? Bool ?? false)
         }
         let url = info["artworkURL"] as? String ?? ""
-        guard url != artworkURL else { return }
-        artworkURL = url
-        artwork = nil
-        palette = Palette.fallback
-        guard let u = URL(string: url) else { return }
-        URLSession.shared.dataTask(with: u) { [weak self] data, _, _ in
-            guard let data, let image = NSImage(data: data) else { return }
-            let colors = Palette.colors(of: image)
+        if url != artworkURL {
+            artworkURL = url
+            artwork = nil
+            palette = Palette.fallback
+            if let u = URL(string: url), !url.isEmpty { load(u, key: url) }
+        }
+        changed()
+    }
+
+    /// The cover, plus what the lock screen needs from it (blurred backdrop, glow, colors), made
+    /// once off the main thread.
+    private func load(_ url: URL, key: String) {
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data, let image = NSImage(data: data),
+                  let set = ArtworkSet(image) else { return }
+            let colors = Palette.colors(of: set.cover)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.artworkURL == url else { return }
-                    self.artwork = image
+                    guard let self, self.artworkURL == key else { return }
+                    self.artwork = set
                     self.palette = colors
+                    self.changed()
                 }
             }
         }.resume()
@@ -309,109 +331,248 @@ final class MenuBarModel: ObservableObject {
     }
 }
 
+// MARK: - Small AppKit pieces
+
+/// A button that runs a closure, answers the first click (windows that never become key) and
+/// dims while pressed.
+final class ActionButton: NSButton {
+    var onClick: () -> Void = {}
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        target = self
+        action = #selector(fire)
+        isBordered = false
+        setButtonType(.momentaryChange)
+        wantsLayer = true
+        focusRingType = .none
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    convenience init(onClick: @escaping () -> Void) {
+        self.init(frame: .zero)
+        self.onClick = onClick
+    }
+
+    @objc private func fire() { onClick() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        press(true)
+        super.mouseDown(with: event)  // tracks until mouse up
+        press(false)
+    }
+
+    private func press(_ down: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.1
+            animator().alphaValue = down ? 0.55 : 1
+        }
+    }
+}
+
+func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .semibold) -> NSImage? {
+    NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: size, weight: weight))
+}
+
+@MainActor
+func label(_ font: NSFont, color: NSColor = .labelColor, lines: Int = 1) -> NSTextField {
+    let field = NSTextField(labelWithString: "")
+    field.font = font
+    field.textColor = color
+    field.maximumNumberOfLines = lines
+    field.lineBreakMode = .byTruncatingTail
+    field.cell?.truncatesLastVisibleLine = true
+    field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return field
+}
+
+/// A thin rounded progress bar.
+final class ProgressBar: NSView {
+    var fraction: Double = 0 { didSet { needsDisplay = true } }
+    var tint: NSColor = .systemRed { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 4) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.height / 2
+        NSColor.secondaryLabelColor.withAlphaComponent(0.25).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+        var fill = bounds
+        fill.size.width = bounds.width * min(max(fraction, 0), 1)
+        tint.setFill()
+        NSBezierPath(roundedRect: fill, xRadius: r, yRadius: r).fill()
+    }
+}
+
 // MARK: - Popover
 
-struct MenuBarView: View {
-    @ObservedObject var model: MenuBarModel
-    let send: (String) -> Void
+/// The small player under the menu bar icon: cover, title, progress, ⏮ ⏯ ⏭, where it plays.
+final class PlayerPopoverController: NSViewController {
+    private let model: MenuBarModel
+    private let send: (String) -> Void
+    private let cover = NSImageView()
+    private let titleLabel = label(.systemFont(ofSize: 13, weight: .semibold), lines: 2)
+    private let artistLabel = label(.systemFont(ofSize: 12), color: .secondaryLabelColor)
+    private let progress = ProgressBar()
+    private let elapsedLabel = label(.monospacedDigitSystemFont(ofSize: 10, weight: .regular), color: .secondaryLabelColor)
+    private let remainingLabel = label(.monospacedDigitSystemFont(ofSize: 10, weight: .regular), color: .secondaryLabelColor)
+    private lazy var progressRow = NSStackView()
+    private let playButton = ActionButton(frame: .zero)
+    private var transportButtons: [ActionButton] = []
+    private lazy var transport = NSStackView()
+    private let devicesRow = NSStackView()
+    private var timer: Timer?
 
-    var body: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                Group {
-                    if let art = model.artwork {
-                        Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        ZStack {
-                            Color.secondary.opacity(0.15)
-                            Image(systemName: "music.note").font(.title2).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(model.title.isEmpty ? "Nothing Playing" : model.title)
-                        .font(.headline)
-                        .lineLimit(2)
-                    if !model.artist.isEmpty {
-                        Text(model.artist)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-
-            if model.duration > 0 {
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    let t = model.position(at: context.date)
-                    VStack(spacing: 4) {
-                        ProgressView(value: t, total: model.duration)
-                            .progressViewStyle(.linear)
-                            .tint(.red)
-                        HStack {
-                            Text(MenuBarModel.format(t))
-                            Spacer()
-                            Text("-" + MenuBarModel.format(model.duration - t))
-                        }
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            HStack(spacing: 34) {
-                control("backward.fill", size: 18) { send("previous") }
-                control(model.isPlaying ? "pause.fill" : "play.fill", size: 28) { send("playpause") }
-                control("forward.fill", size: 18) { send("next") }
-            }
-            .disabled(model.title.isEmpty)
-
-            if model.devices.count > 1 {
-                // Where it plays: one tap moves the music (e.g. from the iPhone to this Mac).
-                HStack(spacing: 6) {
-                    ForEach(model.devices) { device in
-                        Button { send(device.transferCommand) } label: {
-                            Label(device.name, systemImage: device.systemImage)
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(device.isPlaying ? Color.red.opacity(0.85) : Color.secondary.opacity(0.15)))
-                                .foregroundStyle(device.isPlaying ? Color.white : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                        .help(device.isPlaying ? "Playing here" : "Play on \(device.name)")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-
-            Divider()
-
-            HStack {
-                Button("Open Sonalex") { send("window") }
-                Spacer()
-                Button("Quit") { send("quit") }
-            }
-            .buttonStyle(.borderless)
-            .font(.callout)
-        }
-        .padding(16)
-        .frame(width: 300)
+    init(model: MenuBarModel, send: @escaping (String) -> Void) {
+        self.model = model
+        self.send = send
+        super.init(nibName: nil, bundle: nil)
     }
 
-    private func control(_ symbol: String, size: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .semibold))
-                .frame(width: 40, height: 40)
-                .contentShape(Rectangle())
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        cover.imageScaling = .scaleProportionallyUpOrDown
+        cover.wantsLayer = true
+        cover.layer?.cornerRadius = 8
+        cover.layer?.cornerCurve = .continuous
+        cover.layer?.masksToBounds = true
+        cover.layer?.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.15).cgColor
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([cover.widthAnchor.constraint(equalToConstant: 64),
+                                     cover.heightAnchor.constraint(equalToConstant: 64)])
+
+        let text = NSStackView(views: [titleLabel, artistLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        let header = NSStackView(views: [cover, text])
+        header.spacing = 12
+        header.alignment = .centerY
+
+        let times = NSStackView(views: [elapsedLabel, NSView(), remainingLabel])
+        progressRow.orientation = .vertical
+        progressRow.spacing = 4
+        progressRow.addArrangedSubview(progress)
+        progressRow.addArrangedSubview(times)
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        progress.heightAnchor.constraint(equalToConstant: 4).isActive = true
+        progress.widthAnchor.constraint(equalTo: progressRow.widthAnchor).isActive = true
+        times.widthAnchor.constraint(equalTo: progressRow.widthAnchor).isActive = true
+
+        func control(_ name: String, _ size: CGFloat, _ command: String) -> ActionButton {
+            let b = ActionButton { [weak self] in self?.send(command) }
+            b.image = symbol(name, size: size)
+            b.contentTintColor = .labelColor
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            return b
         }
-        .buttonStyle(.plain)
+        playButton.onClick = { [weak self] in self?.send("playpause") }
+        playButton.contentTintColor = .labelColor
+        playButton.translatesAutoresizingMaskIntoConstraints = false
+        playButton.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        playButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        transportButtons = [control("backward.fill", 18, "previous"), playButton, control("forward.fill", 18, "next")]
+        transport.setViews(transportButtons, in: .center)
+        transport.spacing = 34
+
+        devicesRow.spacing = 6
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        let open = NSButton(title: "Open Sonalex", target: self, action: #selector(openApp))
+        let quit = NSButton(title: "Quit", target: self, action: #selector(quitApp))
+        for b in [open, quit] {
+            b.isBordered = false
+            b.contentTintColor = .controlAccentColor
+            b.font = .systemFont(ofSize: 13)
+        }
+        let footer = NSStackView(views: [open, NSView(), quit])
+
+        let stack = NSStackView(views: [header, progressRow, transport, devicesRow, separator, footer])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for v in [header, progressRow, separator, footer] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        }
+        stack.widthAnchor.constraint(equalToConstant: 300).isActive = true
+
+        view = stack
+        model.observe { [weak self] in self?.reload() }
+        reload()
     }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reload()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickProgress() }
+        }
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func reload() {
+        cover.image = model.artwork?.cover ?? symbol("music.note", size: 22, weight: .regular)
+        cover.contentTintColor = .secondaryLabelColor
+        titleLabel.stringValue = model.title.isEmpty ? "Nothing Playing" : model.title
+        artistLabel.stringValue = model.artist
+        artistLabel.isHidden = model.artist.isEmpty
+        progressRow.isHidden = model.duration <= 0
+        playButton.image = symbol(model.isPlaying ? "pause.fill" : "play.fill", size: 28)
+        transportButtons.forEach { $0.isEnabled = !model.title.isEmpty }
+
+        // Where it plays: one click moves the music (e.g. from the iPhone to this Mac).
+        devicesRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        devicesRow.isHidden = model.devices.count < 2
+        for device in model.devices where model.devices.count > 1 {
+            let b = ActionButton { [weak self] in self?.send(device.transferCommand) }
+            b.title = device.name
+            b.image = symbol(device.systemImage, size: 11, weight: .medium)
+            b.imagePosition = .imageLeading
+            b.font = .systemFont(ofSize: 11, weight: .medium)
+            b.lineBreakMode = .byTruncatingTail
+            b.contentTintColor = device.isPlaying ? .white : .labelColor
+            b.attributedTitle = NSAttributedString(string: device.name, attributes: [
+                .foregroundColor: device.isPlaying ? NSColor.white : NSColor.labelColor,
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium)])
+            b.layer?.cornerRadius = 11
+            b.layer?.backgroundColor = (device.isPlaying ? NSColor.systemRed.withAlphaComponent(0.85)
+                                                         : NSColor.secondaryLabelColor.withAlphaComponent(0.15)).cgColor
+            b.toolTip = device.isPlaying ? "Playing here" : "Play on \(device.name)"
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            b.widthAnchor.constraint(lessThanOrEqualToConstant: 130).isActive = true
+            b.widthAnchor.constraint(greaterThanOrEqualToConstant: b.intrinsicContentSize.width + 18).isActive = true
+            devicesRow.addArrangedSubview(b)
+        }
+        tickProgress()
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = view.fittingSize
+    }
+
+    private func tickProgress() {
+        guard model.duration > 0 else { return }
+        let t = model.position(at: Date())
+        progress.fraction = t / model.duration
+        elapsedLabel.stringValue = MenuBarModel.format(t)
+        remainingLabel.stringValue = "-" + MenuBarModel.format(model.duration - t)
+    }
+
+    @objc private func openApp() { send("window") }
+    @objc private func quitApp() { send("quit") }
 }

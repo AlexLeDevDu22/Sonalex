@@ -1,5 +1,6 @@
 import AppKit
-import SwiftUI
+import CoreImage
+import QuartzCore
 
 // The big player on the Mac's lock screen: the cover, title and artist in large, a visualizer that
 // moves with the music (the live bands of this Mac's audio, or the iPhone's through Connect), the
@@ -11,6 +12,9 @@ import SwiftUI
 // loaded at run time: if it's missing on some macOS, the player just doesn't appear). The login
 // area (clock at the top, password at the bottom) is left clear, and the player never becomes the
 // key window, so typing the password is untouched.
+//
+// AppKit + Core Animation only: in a Catalyst app SwiftUI is the iPad one, without NSHostingView —
+// a plug-in using it doesn't load at all.
 
 // MARK: - SkyLight
 
@@ -64,6 +68,7 @@ private final class LockScreenSpace {
     }
 }
 
+
 // MARK: - Controller
 
 @MainActor
@@ -72,7 +77,10 @@ final class LockScreenPlayer {
     private let send: (String) -> Void
     private var stage: LockScreenWindow?
     private var controls: LockScreenWindow?
+    private var stageView: LockStageView?
+    private var controlsView: LockControlsView?
     private var locked = false
+    private var asleep = false
 
     init(model: MenuBarModel, send: @escaping (String) -> Void) {
         self.model = model
@@ -87,10 +95,10 @@ final class LockScreenPlayer {
         // Screen off while locked: no need to draw at 60 fps.
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.lockScreenAsleep = true }
+            MainActor.assumeIsolated { self?.setAsleep(true) }
         }
         workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.lockScreenAsleep = false }
+            MainActor.assumeIsolated { self?.setAsleep(false) }
         }
     }
 
@@ -100,10 +108,15 @@ final class LockScreenPlayer {
         if model.title.isEmpty { hide() }
     }
 
+    private func setAsleep(_ value: Bool) {
+        asleep = value
+        stageView?.paused = value
+    }
+
     private func didLock() {
         send("diag:locked")
         locked = true
-        model.lockScreenAsleep = false
+        setAsleep(false)
         show()
     }
 
@@ -128,7 +141,9 @@ final class LockScreenPlayer {
         let layout = LockLayout(size: screen.frame.size)
 
         let stage = LockScreenWindow(frame: screen.frame, interactive: false)
-        stage.contentView = NSHostingView(rootView: LockStageView(model: model, layout: layout))
+        let stageView = LockStageView(model: model, layout: layout, scale: screen.backingScaleFactor)
+        stageView.paused = asleep
+        stage.contentView = stageView
 
         // Only the controls take clicks: everything else lets the lock screen have them.
         let rect = layout.controlsRect
@@ -136,7 +151,8 @@ final class LockScreenPlayer {
                                    y: screen.frame.minY + layout.size.height - rect.maxY,
                                    width: rect.width, height: rect.height)
         let controls = LockScreenWindow(frame: controlsFrame, interactive: true)
-        controls.contentView = FirstMouseHostingView(rootView: LockControlsView(model: model, send: send))
+        let controlsView = LockControlsView(size: rect.size, model: model, send: send)
+        controls.contentView = controlsView
 
         for window in [stage, controls] {
             window.alphaValue = 0
@@ -146,6 +162,8 @@ final class LockScreenPlayer {
         send("diag:lockScreen shown")
         self.stage = stage
         self.controls = controls
+        self.stageView = stageView
+        self.controlsView = controlsView
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.6
             stage.animator().alphaValue = 1
@@ -155,8 +173,12 @@ final class LockScreenPlayer {
 
     private func hide() {
         let windows = [stage, controls].compactMap { $0 }
+        stageView?.stop()
+        controlsView?.stop()
         stage = nil
         controls = nil
+        stageView = nil
+        controlsView = nil
         guard !windows.isEmpty else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25
@@ -191,11 +213,6 @@ private final class LockScreenWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Buttons answer the first click (the window is never key).
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 // MARK: - Layout
 
 /// Where things go, in the screen's top-left coordinates. The middle band (≈ 28–72 % of the height)
@@ -227,6 +244,7 @@ struct LockLayout {
 final class VisualizerEngine {
     var provider: () -> [NSNumber] = { [] }
     static let barCount = 40
+    static let rippleLife: TimeInterval = 1.6
 
     private(set) var bands: [Double] = [0, 0, 0, 0]
     private(set) var bars = [Double](repeating: 0, count: VisualizerEngine.barCount)
@@ -262,7 +280,7 @@ final class VisualizerEngine {
             ripples.append((t, min(1, 0.4 + bands[0])))
         }
         beat *= exp(-5.5 * dt)
-        ripples.removeAll { t - $0.start > LockStageView.rippleLife }
+        ripples.removeAll { t - $0.start > Self.rippleLife }
         phase += dt * (0.5 + energy * 1.6)
 
         // Spectrum: the 4 bands spread over the bars (smooth curve), with a shimmer per bar.
@@ -280,15 +298,81 @@ final class VisualizerEngine {
     }
 }
 
+// MARK: - Cover images
+
+/// The cover and what the lock screen makes of it, prepared once per song (off the main thread).
+struct ArtworkSet: @unchecked Sendable {
+    let cover: NSImage
+    let coverImage: CGImage
+    /// Small, blurred and saturated: stretched across the screen behind everything.
+    let backdrop: CGImage?
+    /// The rounded cover blurred inside a canvas 1.5× its size: the glow around it.
+    let glow: CGImage?
+    static let glowScale: CGFloat = 1.5
+
+    private static let context = CIContext()
+
+    init?(_ image: NSImage) {
+        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let cover = Self.draw(source, side: 600) else { return nil }
+        self.cover = image
+        coverImage = cover
+
+        if let small = Self.draw(source, side: 256) {
+            let ci = CIImage(cgImage: small)
+            let soft = ci.clampedToExtent()
+                .applyingGaussianBlur(sigma: 14)
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.3])
+                .cropped(to: ci.extent)
+            backdrop = Self.context.createCGImage(soft, from: ci.extent)
+        } else {
+            backdrop = nil
+        }
+
+        let side = 300, art: CGFloat = 200
+        let rect = CGRect(x: (CGFloat(side) - art) / 2, y: (CGFloat(side) - art) / 2, width: art, height: art)
+        if let canvas = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            canvas.addPath(CGPath(roundedRect: rect, cornerWidth: art * 0.07, cornerHeight: art * 0.07, transform: nil))
+            canvas.clip()
+            canvas.draw(Self.draw(source, side: 200) ?? source, in: rect)
+            if let drawn = canvas.makeImage() {
+                let ci = CIImage(cgImage: drawn)
+                glow = Self.context.createCGImage(ci.applyingGaussianBlur(sigma: 20), from: ci.extent)
+            } else {
+                glow = nil
+            }
+        } else {
+            glow = nil
+        }
+
+    }
+
+    /// The image in a square of `side` pixels (filled, centered).
+    private static func draw(_ image: CGImage, side: Int) -> CGImage? {
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let scale = CGFloat(side) / min(w, h)
+        let size = CGSize(width: w * scale, height: h * scale)
+        context.draw(image, in: CGRect(x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2,
+                                       width: size.width, height: size.height))
+        return context.makeImage()
+    }
+}
+
 // MARK: - Cover colors
 
 enum Palette {
-    static let fallback: [Color] = [Color(red: 0.98, green: 0.24, blue: 0.42),
-                                    Color(red: 0.55, green: 0.30, blue: 0.95),
-                                    Color(red: 0.20, green: 0.55, blue: 1.0)]
+    static let fallback: [NSColor] = [NSColor(srgbRed: 0.98, green: 0.24, blue: 0.42, alpha: 1),
+                                      NSColor(srgbRed: 0.55, green: 0.30, blue: 0.95, alpha: 1),
+                                      NSColor(srgbRed: 0.20, green: 0.55, blue: 1.0, alpha: 1)]
 
     /// Up to 3 vivid colors of the image (most saturated first), from a 12×12 sample.
-    static func colors(of image: NSImage) -> [Color] {
+    static func colors(of image: NSImage) -> [NSColor] {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return fallback }
         let side = 12
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
@@ -314,7 +398,9 @@ enum Palette {
         }
         guard !picked.isEmpty else { return fallback }
         // Lifted so they glow on a dark backdrop (a grey cover still gets a soft tint).
-        var colors = picked.map { Color(hue: $0.h, saturation: min(1, max($0.s, 0.35) * 1.15), brightness: max($0.b, 0.75)) }
+        var colors = picked.map {
+            NSColor(hue: $0.h, saturation: min(1, max($0.s, 0.35) * 1.15), brightness: max($0.b, 0.75), alpha: 1)
+        }
         while colors.count < 3 { colors.append(fallback[colors.count]) }
         return colors
     }
@@ -322,282 +408,497 @@ enum Palette {
 
 // MARK: - Stage (everything but the controls; never takes clicks)
 
-struct LockStageView: View {
-    @ObservedObject var model: MenuBarModel
-    let layout: LockLayout
-    static let rippleLife: TimeInterval = 1.6
+/// Drawn with Core Animation layers, stepped by the display link. The layer tree uses AppKit's
+/// bottom-left coordinates: `flip` turns the layout's top-left rects into them.
+final class LockStageView: NSView {
+    private let model: MenuBarModel
+    private let geo: LockLayout
+    private let scale: CGFloat
+    private let root = CALayer()
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: model.lockScreenAsleep)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let engine = model.engine
-            let _ = engine.step(t, playing: model.isPlaying)
-            ZStack(alignment: .topLeading) {
-                backdrop(engine)
-                waves(engine, t: t)
-                cover(engine, t: t)
-                info(engine, date: context.date)
-            }
-            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-        }
-        .ignoresSafeArea()
+    private let backdrop = CALayer()
+    private let backdropImage = CALayer()
+    private let backdropTint = CAGradientLayer()
+    private let backdropDim = CALayer()
+
+    private let wavesGroup = CALayer()
+    private var waves: [CAShapeLayer] = []
+
+    private let glow = CALayer()
+    private var ripples: [CAShapeLayer] = []
+    private let coverFrame = CALayer()     // shadow + scale
+    private let coverClip = CALayer()      // rounded corners
+    private let coverGradient = CAGradientLayer()
+    private let coverNote = CALayer()
+    private let coverImage = CALayer()
+
+    private let titleLayer = CATextLayer()
+    private let artistLayer = CATextLayer()
+    private let albumLayer = CATextLayer()
+
+    private let spectrum = CALayer()
+    private let spectrumFill = CAGradientLayer()
+    private let spectrumMask = CALayer()
+    private var bars: [CALayer] = []
+    private var reflections: [CALayer] = []
+
+    private let track = CALayer()
+    private let trackFill = CAGradientLayer()
+    private let elapsedLayer = CATextLayer()
+    private let remainingLayer = CATextLayer()
+
+    private var link: CADisplayLink?
+    private var observer: UUID?
+    private var shownArtwork: CGImage?
+    private var restScale: CGFloat = 0.94
+    private var lastTimes = ""
+    var paused = false { didSet { link?.isPaused = paused } }
+
+    init(model: MenuBarModel, layout: LockLayout, scale: CGFloat) {
+        self.model = model
+        self.geo = layout
+        self.scale = scale
+        super.init(frame: CGRect(origin: .zero, size: layout.size))
+        // Layer-hosting: the tree is ours, AppKit doesn't touch it.
+        layer = root
+        wantsLayer = true
+        layerUsesCoreImageFilters = true
+        root.frame = bounds
+        root.contentsScale = scale
+        build()
+        observer = model.observe { [weak self] in self?.reload() }
+        reload()
     }
 
-    /// The cover, blurred and tinted, across the middle band; fades out before the clock and the
-    /// password so they stay readable.
-    private func backdrop(_ engine: VisualizerEngine) -> some View {
-        let h = layout.size.height
-        return ZStack {
-            if let art = model.artwork {
-                Image(nsImage: art)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: layout.size.width, height: h)
-                    .blur(radius: 70)
-                    .saturation(1.3)
-                    .opacity(0.75)
-            }
-            LinearGradient(colors: [model.palette[0].opacity(0.35), .black.opacity(0.35), model.palette[1].opacity(0.35)],
-                           startPoint: .leading, endPoint: .trailing)
-            Color.black.opacity(0.28 - engine.beat * 0.08)
-        }
-        .frame(width: layout.size.width, height: h)
-        .clipped()
-        .mask(
-            LinearGradient(stops: [.init(color: .clear, location: 0.20), .init(color: .black, location: 0.34),
-                                   .init(color: .black, location: 0.66), .init(color: .clear, location: 0.79)],
-                           startPoint: .top, endPoint: .bottom)
-        )
-        .animation(.easeInOut(duration: 0.8), value: model.artwork)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        if let observer { model.stopObserving(observer) }
+        observer = nil
     }
 
-    /// Soft flowing light behind everything: three waves, each following a part of the sound.
-    private func waves(_ engine: VisualizerEngine, t: TimeInterval) -> some View {
-        Canvas { ctx, size in
-            ctx.blendMode = .plusLighter
-            let mid = layout.centerY
-            for k in 0..<3 {
-                let level = engine.bands[k] * 0.7 + engine.bands[k + 1] * 0.3
-                let amp = layout.cover * (0.10 + level * 0.42)
-                let freq = 1.6 + Double(k) * 0.7
-                let speed = 0.35 + Double(k) * 0.18
-                var path = Path()
-                let steps = 120
-                for s in 0...steps {
-                    let x = size.width * CGFloat(s) / CGFloat(steps)
-                    let u = Double(s) / Double(steps)
-                    let envelope = sin(u * .pi)  // calm at the edges
-                    let y = mid + CGFloat(sin(u * freq * 2 * .pi + engine.phase * speed * 4 + Double(k) * 2.1)
-                                          * envelope) * amp
-                    if s == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
-                }
-                let color = model.palette[k % model.palette.count]
-                ctx.stroke(path, with: .color(color.opacity(0.18 + level * 0.35)),
-                           style: StrokeStyle(lineWidth: 2 + level * 5, lineCap: .round, lineJoin: .round))
-            }
-        }
-        .blur(radius: 6)
-        .frame(width: layout.size.width, height: layout.size.height)
-        .mask(
-            LinearGradient(stops: [.init(color: .clear, location: 0.24), .init(color: .black, location: 0.38),
-                                   .init(color: .black, location: 0.62), .init(color: .clear, location: 0.76)],
-                           startPoint: .top, endPoint: .bottom)
-        )
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, link == nil else { return }
+        let link = displayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        link.isPaused = paused
+        self.link = link
     }
 
-    /// The cover: it breathes with the bass, glows in its own colors, and sends a ripple on beats.
-    private func cover(_ engine: VisualizerEngine, t: TimeInterval) -> some View {
-        let c = layout.cover
+    /// A top-left rect of the layout in the layers' bottom-left coordinates.
+    private func flip(_ r: CGRect) -> CGRect {
+        CGRect(x: r.minX, y: geo.size.height - r.maxY, width: r.width, height: r.height)
+    }
+
+    /// A vertical fade mask, from top-left fractions of the height (clear → opaque → clear).
+    private func fadeMask(_ stops: [Double]) -> CAGradientLayer {
+        let mask = CAGradientLayer()
+        mask.frame = bounds
+        mask.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
+        mask.locations = stops.map { NSNumber(value: $0) }
+        mask.startPoint = CGPoint(x: 0.5, y: 1)  // top
+        mask.endPoint = CGPoint(x: 0.5, y: 0)
+        return mask
+    }
+
+    private func build() {
+        let c = geo.cover
         let r = c * 0.07
-        let bass = engine.bands[0]
-        return ZStack {
-            // Glow
-            Group {
-                if let art = model.artwork {
-                    Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    model.palette[0]
-                }
-            }
-            .frame(width: c, height: c)
-            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
-            .blur(radius: c * 0.14)
-            .scaleEffect(1.06 + bass * 0.10 + engine.beat * 0.05)
-            .opacity(0.55 + bass * 0.4)
 
-            // Ripples
-            ForEach(Array(engine.ripples.enumerated()), id: \.offset) { index, ripple in
-                let age = (t - ripple.start) / Self.rippleLife
-                RoundedRectangle(cornerRadius: r * (1 + age), style: .continuous)
-                    .stroke(model.palette[index % model.palette.count].opacity((1 - age) * 0.75 * ripple.strength),
-                            lineWidth: 2.5 * (1 - age) + 0.5)
-                    .frame(width: c, height: c)
-                    .scaleEffect(1.02 + age * 0.38)
-            }
+        // Backdrop: the cover blurred across the middle band, fading before the clock / password.
+        backdrop.frame = bounds
+        for l in [backdropImage, backdropDim] { l.frame = bounds }
+        backdropTint.frame = bounds
+        backdropImage.contentsGravity = .resizeAspectFill
+        backdropImage.masksToBounds = true
+        backdropImage.opacity = 0.75
+        backdropTint.startPoint = CGPoint(x: 0, y: 0.5)
+        backdropTint.endPoint = CGPoint(x: 1, y: 0.5)
+        backdropDim.backgroundColor = NSColor.black.cgColor
+        [backdropImage, backdropTint, backdropDim].forEach(backdrop.addSublayer)
+        backdrop.mask = fadeMask([0.20, 0.34, 0.66, 0.79])
+        root.addSublayer(backdrop)
 
-            // Cover
-            Group {
-                if let art = model.artwork {
-                    Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    ZStack {
-                        LinearGradient(colors: model.palette, startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: "music.note").font(.system(size: c * 0.3, weight: .medium)).foregroundStyle(.white.opacity(0.8))
-                    }
-                }
-            }
-            .frame(width: c, height: c)
-            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
-            .shadow(color: .black.opacity(0.45), radius: c * 0.08, y: c * 0.04)
-            .scaleEffect(model.isPlaying ? 1 + bass * 0.022 + engine.beat * 0.012 : 0.94)
-            .animation(.spring(response: 0.5, dampingFraction: 0.75), value: model.isPlaying)
+        // Flowing light: three waves, each following a part of the sound.
+        wavesGroup.frame = bounds
+        for _ in 0..<3 {
+            let wave = CAShapeLayer()
+            wave.frame = bounds
+            wave.fillColor = nil
+            wave.lineCap = .round
+            wave.lineJoin = .round
+            wavesGroup.addSublayer(wave)
+            waves.append(wave)
         }
-        .frame(width: c, height: c)
-        .offset(x: layout.coverRect.minX, y: layout.coverRect.minY)
+        if let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 6]) {
+            wavesGroup.filters = [blur]
+        }
+        wavesGroup.mask = fadeMask([0.24, 0.38, 0.62, 0.76])
+        root.addSublayer(wavesGroup)
+
+        // The cover: glow, ripples on beats, the cover itself.
+        let coverRect = flip(geo.coverRect)
+        let g = ArtworkSet.glowScale
+        glow.bounds = CGRect(x: 0, y: 0, width: c * g, height: c * g)
+        glow.position = CGPoint(x: coverRect.midX, y: coverRect.midY)
+        root.addSublayer(glow)
+        for _ in 0..<8 {
+            let ring = CAShapeLayer()
+            ring.bounds = CGRect(x: 0, y: 0, width: c, height: c)
+            ring.position = glow.position
+            ring.fillColor = nil
+            ring.isHidden = true
+            root.addSublayer(ring)
+            ripples.append(ring)
+        }
+        coverFrame.bounds = CGRect(x: 0, y: 0, width: c, height: c)
+        coverFrame.position = glow.position
+        coverFrame.shadowColor = NSColor.black.cgColor
+        coverFrame.shadowOpacity = 0.45
+        coverFrame.shadowRadius = c * 0.08
+        coverFrame.shadowOffset = CGSize(width: 0, height: -c * 0.04)
+        coverFrame.shadowPath = CGPath(roundedRect: coverFrame.bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+        coverClip.frame = coverFrame.bounds
+        coverClip.cornerRadius = r
+        coverClip.cornerCurve = .continuous
+        coverClip.masksToBounds = true
+        coverClip.borderWidth = 1
+        coverClip.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        coverGradient.frame = coverClip.bounds
+        coverGradient.startPoint = CGPoint(x: 0, y: 1)
+        coverGradient.endPoint = CGPoint(x: 1, y: 0)
+        let note = c * 0.3
+        coverNote.frame = CGRect(x: (c - note) / 2, y: (c - note) / 2, width: note, height: note)
+        coverNote.contentsGravity = .resizeAspect
+        coverNote.contents = tinted(symbol("music.note", size: note, weight: .medium), .white.withAlphaComponent(0.8))
+        coverImage.frame = coverClip.bounds
+        coverImage.contentsGravity = .resizeAspectFill
+        [coverGradient, coverNote, coverImage].forEach(coverClip.addSublayer)
+        coverFrame.addSublayer(coverClip)
+        root.addSublayer(coverFrame)
+
+        // Text
+        let texts: [(CATextLayer, CATextLayerAlignmentMode)] = [(titleLayer, .left), (artistLayer, .left), (albumLayer, .left),
+                                                                (elapsedLayer, .left), (remainingLayer, .right)]
+        for (l, alignment) in texts {
+            l.contentsScale = scale
+            l.alignmentMode = alignment
+            l.truncationMode = .end
+            l.shadowColor = NSColor.black.cgColor
+            l.shadowOpacity = 0.35
+            l.shadowRadius = 8
+            l.shadowOffset = CGSize(width: 0, height: -2)
+            root.addSublayer(l)
+        }
+        titleLayer.isWrapped = true
+
+        // Spectrum: white bars as the mask of a gradient in the cover's colors.
+        spectrumFill.startPoint = CGPoint(x: 0, y: 0.5)
+        spectrumFill.endPoint = CGPoint(x: 1, y: 0.5)
+        spectrumFill.mask = spectrumMask
+        spectrum.addSublayer(spectrumFill)
+        for _ in 0..<VisualizerEngine.barCount {
+            let bar = CALayer()
+            bar.backgroundColor = NSColor.white.cgColor
+            spectrumMask.addSublayer(bar)
+            bars.append(bar)
+            let reflection = CALayer()
+            reflection.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            spectrum.addSublayer(reflection)
+            reflections.append(reflection)
+        }
+        root.addSublayer(spectrum)
+
+        // Progress
+        track.backgroundColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        track.cornerRadius = 2
+        trackFill.startPoint = CGPoint(x: 0, y: 0.5)
+        trackFill.endPoint = CGPoint(x: 1, y: 0.5)
+        trackFill.cornerRadius = 2
+        trackFill.shadowOpacity = 0.6
+        trackFill.shadowRadius = 4
+        trackFill.shadowOffset = .zero
+        track.addSublayer(trackFill)
+        root.addSublayer(track)
     }
 
-    /// Title, artist, album, the spectrum and the progress (the controls are below, in their window).
-    private func info(_ engine: VisualizerEngine, date: Date) -> some View {
-        let c = layout.cover
-        let position = model.position(at: date)
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(model.title)
-                .font(.system(size: min(c * 0.115, 44), weight: .bold))
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-            Text(model.artist)
-                .font(.system(size: min(c * 0.07, 26), weight: .semibold))
-                .foregroundStyle(.white.opacity(0.78))
-                .lineLimit(1)
-                .padding(.top, 4)
-            if !model.album.isEmpty {
-                Text(model.album)
-                    .font(.system(size: min(c * 0.05, 18), weight: .regular))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .lineLimit(1)
-                    .padding(.top, 2)
+    /// Song, cover or colors changed.
+    private func reload() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let palette = model.palette
+        let colors = palette.map(\.cgColor)
+        backdropTint.colors = [palette[0].withAlphaComponent(0.35), NSColor.black.withAlphaComponent(0.35),
+                               palette[1].withAlphaComponent(0.35)].map(\.cgColor)
+        coverGradient.colors = colors
+        spectrumFill.colors = colors
+        trackFill.colors = [colors[0], colors[1]]
+        trackFill.shadowColor = colors[0]
+
+        let art = model.artwork
+        if art?.coverImage !== shownArtwork {
+            shownArtwork = art?.coverImage
+            for l in [backdropImage, coverImage, glow] {
+                let fade = CATransition()
+                fade.duration = 0.8
+                fade.type = .fade
+                l.add(fade, forKey: "fade")
             }
-            Spacer(minLength: 8)
-            spectrum(engine, height: min(c * 0.16, 56))
-            if model.duration > 0 {
-                VStack(spacing: 5) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.18))
-                            Capsule()
-                                .fill(LinearGradient(colors: [model.palette[0], model.palette[1]], startPoint: .leading, endPoint: .trailing))
-                                .frame(width: geo.size.width * position / max(model.duration, 1))
-                                .shadow(color: model.palette[0].opacity(0.6), radius: 4)
-                        }
-                    }
-                    .frame(height: 4)
-                    HStack {
-                        Text(MenuBarModel.format(position))
-                        Spacer()
-                        Text("-" + MenuBarModel.format(model.duration - position))
-                    }
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.6))
-                }
-                .padding(.top, 10)
-            }
-            Color.clear.frame(height: layout.controlsHeight + 6)
+            backdropImage.contents = art?.backdrop
+            coverImage.contents = art?.coverImage
+            glow.contents = art?.glow
         }
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
-        .frame(width: layout.infoWidth, height: c, alignment: .topLeading)
-        .offset(x: layout.infoRect.minX, y: layout.infoRect.minY)
+        layoutInfo()
+        CATransaction.commit()
     }
 
-    /// Bars in the cover's colors, with a faint reflection.
-    private func spectrum(_ engine: VisualizerEngine, height: CGFloat) -> some View {
-        Canvas { ctx, size in
-            let n = engine.bars.count
-            let gap: CGFloat = 3
-            let w = (size.width - gap * CGFloat(n - 1)) / CGFloat(n)
-            let baseline = size.height * 0.78
-            let gradient = Gradient(colors: model.palette)
-            for (j, v) in engine.bars.enumerated() {
-                let x = CGFloat(j) * (w + gap)
-                let barHeight = max(3, baseline * CGFloat(v))
-                let bar = Path(roundedRect: CGRect(x: x, y: baseline - barHeight, width: w, height: barHeight),
-                               cornerRadius: w / 2)
-                ctx.fill(bar, with: .linearGradient(gradient, startPoint: CGPoint(x: 0, y: 0),
-                                                    endPoint: CGPoint(x: size.width, y: 0)))
-                let reflection = Path(roundedRect: CGRect(x: x, y: baseline + 2, width: w,
-                                                          height: min(barHeight * 0.3, size.height - baseline - 2)),
-                                      cornerRadius: w / 2)
-                ctx.fill(reflection, with: .color(.white.opacity(0.12)))
+    /// The info column, top to bottom: title (1–2 lines), artist, album… and from the bottom:
+    /// the controls' window, the progress, the spectrum.
+    private func layoutInfo() {
+        let c = geo.cover
+        let info = geo.infoRect
+        let width = info.width
+
+        var bottom = info.maxY - (geo.controlsHeight + 6)
+        let hasProgress = model.duration > 0
+        track.isHidden = !hasProgress
+        elapsedLayer.isHidden = !hasProgress
+        remainingLayer.isHidden = !hasProgress
+        if hasProgress {
+            let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            let timeHeight = ceil(timeFont.ascender - timeFont.descender) + 2
+            let times = CGRect(x: info.minX, y: bottom - timeHeight, width: width, height: timeHeight)
+            elapsedLayer.frame = flip(times)
+            remainingLayer.frame = flip(times)
+            track.frame = flip(CGRect(x: info.minX, y: times.minY - 5 - 4, width: width, height: 4))
+            bottom = times.minY - 9 - 10
+        }
+        let spectrumHeight = min(c * 0.16, 56)
+        spectrum.frame = flip(CGRect(x: info.minX, y: bottom - spectrumHeight, width: width, height: spectrumHeight))
+        spectrumFill.frame = spectrum.bounds
+        spectrumMask.frame = spectrum.bounds
+        let textBottom = bottom - spectrumHeight - 8
+
+        func text(_ string: String, _ font: NSFont, _ alpha: CGFloat) -> NSAttributedString {
+            NSAttributedString(string: string, attributes: [.font: font,
+                                                            .foregroundColor: NSColor.white.withAlphaComponent(alpha)])
+        }
+        func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) }
+
+        let titleFont = NSFont.systemFont(ofSize: min(c * 0.115, 44), weight: .bold)
+        let artistFont = NSFont.systemFont(ofSize: min(c * 0.07, 26), weight: .semibold)
+        let albumFont = NSFont.systemFont(ofSize: min(c * 0.05, 18), weight: .regular)
+        let artistHeight = lineHeight(artistFont)
+        let albumHeight = model.album.isEmpty ? 0 : lineHeight(albumFont) + 2
+        let title = text(model.title, titleFont, 1)
+        let needed = ceil(title.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                             options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+        let room = textBottom - info.minY - artistHeight - 4 - albumHeight
+        let lines: CGFloat = needed > lineHeight(titleFont) * 1.5 && room >= lineHeight(titleFont) * 2 ? 2 : 1
+        let titleHeight = lineHeight(titleFont) * lines
+
+        titleLayer.string = title
+        titleLayer.isWrapped = lines > 1
+        titleLayer.frame = flip(CGRect(x: info.minX, y: info.minY, width: width, height: titleHeight))
+        artistLayer.string = text(model.artist, artistFont, 0.78)
+        artistLayer.frame = flip(CGRect(x: info.minX, y: info.minY + titleHeight + 4, width: width, height: artistHeight))
+        albumLayer.string = text(model.album, albumFont, 0.5)
+        albumLayer.isHidden = model.album.isEmpty
+        albumLayer.frame = flip(CGRect(x: info.minX, y: info.minY + titleHeight + 4 + artistHeight + 2,
+                                       width: width, height: max(albumHeight - 2, 0)))
+        lastTimes = ""
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let t = CACurrentMediaTime()
+        let engine = model.engine
+        engine.step(t, playing: model.isPlaying)
+        let c = geo.cover
+        let r = c * 0.07
+        let bands = engine.bands
+        let bass = CGFloat(bands[0])
+        let beat = CGFloat(engine.beat)
+        let palette = model.palette
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        backdropDim.opacity = Float(0.28 - beat * 0.08)
+
+        // Waves across the screen, calm at the edges.
+        let mid = geo.size.height - geo.centerY
+        let w = geo.size.width
+        for (k, wave) in waves.enumerated() {
+            let level = bands[k] * 0.7 + bands[k + 1] * 0.3
+            let amp = Double(c) * (0.10 + level * 0.42)
+            let freq = 1.6 + Double(k) * 0.7
+            let speed = 0.35 + Double(k) * 0.18
+            let path = CGMutablePath()
+            let steps = 120
+            for s in 0...steps {
+                let u = Double(s) / Double(steps)
+                let y = Double(mid) + sin(u * freq * 2 * .pi + engine.phase * speed * 4 + Double(k) * 2.1) * sin(u * .pi) * amp
+                let p = CGPoint(x: w * CGFloat(u), y: CGFloat(y))
+                if s == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            wave.path = path
+            wave.strokeColor = palette[k % palette.count].withAlphaComponent(0.18 + level * 0.35).cgColor
+            wave.lineWidth = 2 + level * 5
+        }
+
+        // Glow breathing with the bass.
+        let glowScale = 1.06 + bass * 0.10 + beat * 0.05
+        glow.transform = CATransform3DMakeScale(glowScale, glowScale, 1)
+        glow.opacity = Float(0.55 + bass * 0.4)
+
+        // Ripples on beats.
+        for (i, ring) in ripples.enumerated() {
+            guard i < engine.ripples.count else { ring.isHidden = true; continue }
+            let ripple = engine.ripples[i]
+            let age = CGFloat((t - ripple.start) / VisualizerEngine.rippleLife)
+            let s = 1.02 + age * 0.38
+            ring.isHidden = false
+            ring.path = CGPath(roundedRect: ring.bounds, cornerWidth: r * (1 + age), cornerHeight: r * (1 + age), transform: nil)
+            ring.strokeColor = palette[i % palette.count]
+                .withAlphaComponent((1 - age) * 0.75 * CGFloat(ripple.strength)).cgColor
+            ring.lineWidth = (2.5 * (1 - age) + 0.5) / s
+            ring.transform = CATransform3DMakeScale(s, s, 1)
+        }
+
+        // The cover: a little smaller when paused (eased), breathing while playing.
+        restScale += ((model.isPlaying ? 1 : 0.94) - restScale) * 0.12
+        let coverScale = restScale + (model.isPlaying ? bass * 0.022 + beat * 0.012 : 0)
+        coverFrame.transform = CATransform3DMakeScale(coverScale, coverScale, 1)
+
+        // Spectrum with its reflection.
+        let n = bars.count
+        let gap: CGFloat = 3
+        let size = spectrum.bounds.size
+        let barWidth = (size.width - gap * CGFloat(n - 1)) / CGFloat(n)
+        let baseline = size.height * 0.22  // from the bottom
+        for (j, value) in engine.bars.enumerated() {
+            let x = CGFloat(j) * (barWidth + gap)
+            let h = max(3, (size.height - baseline) * CGFloat(value))
+            bars[j].frame = CGRect(x: x, y: baseline, width: barWidth, height: h)
+            bars[j].cornerRadius = barWidth / 2
+            let rh = max(0, min(h * 0.3, baseline - 2))
+            reflections[j].frame = CGRect(x: x, y: baseline - 2 - rh, width: barWidth, height: rh)
+            reflections[j].cornerRadius = barWidth / 2
+        }
+        spectrum.opacity = model.isPlaying ? 1 : 0.35
+
+        // Progress.
+        if model.duration > 0 {
+            let position = model.position(at: Date())
+            var fill = track.bounds
+            fill.size.width = track.bounds.width * CGFloat(position / max(model.duration, 1))
+            trackFill.frame = fill
+            let times = MenuBarModel.format(position) + "|" + MenuBarModel.format(model.duration - position)
+            if times != lastTimes {
+                lastTimes = times
+                let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                let attributes: [NSAttributedString.Key: Any] = [.font: font,
+                                                                 .foregroundColor: NSColor.white.withAlphaComponent(0.6)]
+                elapsedLayer.string = NSAttributedString(string: MenuBarModel.format(position), attributes: attributes)
+                remainingLayer.string = NSAttributedString(string: "-" + MenuBarModel.format(model.duration - position),
+                                                           attributes: attributes)
             }
         }
-        .frame(height: height)
-        .opacity(model.isPlaying ? 1 : 0.35)
+        CATransaction.commit()
     }
+}
+
+/// A symbol image drawn in one color (CALayer contents can't be tinted).
+private func tinted(_ image: NSImage?, _ color: NSColor) -> CGImage? {
+    guard let image else { return nil }
+    let size = image.size
+    let result = NSImage(size: size, flipped: false) { rect in
+        image.draw(in: rect)
+        color.set()
+        rect.fill(using: .sourceAtop)
+        return true
+    }
+    return result.cgImage(forProposedRect: nil, context: nil, hints: nil)
 }
 
 // MARK: - Controls (the only part that takes clicks)
 
-struct LockControlsView: View {
-    @ObservedObject var model: MenuBarModel
-    let send: (String) -> Void
+/// ⏮ ⏯ ⏭ and the devices to play on, in their own small window at the bottom of the info column.
+final class LockControlsView: NSView {
+    private let model: MenuBarModel
+    private let send: (String) -> Void
+    private var transport: [ActionButton] = []
+    private var playButton: ActionButton?
+    private var chips: [ActionButton] = []
+    private var observer: UUID?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 18) {
-                button("backward.fill", size: 20, diameter: 46) { send("previous") }
-                button(model.isPlaying ? "pause.fill" : "play.fill", size: 26, diameter: 58, filled: true) { send("playpause") }
-                button("forward.fill", size: 20, diameter: 46) { send("next") }
-            }
-            if model.devices.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(model.devices) { device in
-                            Button { send(device.transferCommand) } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: device.isPlaying ? "speaker.wave.2.fill" : device.systemImage)
-                                    Text(device.isThisDevice ? "This Mac" : device.name).lineLimit(1)
-                                }
-                                .font(.system(size: 12, weight: .semibold))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(device.isPlaying ? Color.white : Color.white.opacity(0.14)))
-                                .overlay(Capsule().strokeBorder(.white.opacity(device.isPlaying ? 0 : 0.18), lineWidth: 1))
-                                .foregroundStyle(device.isPlaying ? Color.black : Color.white)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                }
-            }
+    override var isFlipped: Bool { true }
+
+    init(size: CGSize, model: MenuBarModel, send: @escaping (String) -> Void) {
+        self.model = model
+        self.send = send
+        super.init(frame: CGRect(origin: .zero, size: size))
+        var x: CGFloat = 10
+        for (name, symbolSize, diameter, filled, command) in [
+            ("backward.fill", 20.0, 46.0, false, "previous"),
+            ("play.fill", 26.0, 58.0, true, "playpause"),
+            ("forward.fill", 20.0, 46.0, false, "next"),
+        ] as [(String, CGFloat, CGFloat, Bool, String)] {
+            let b = ActionButton { [weak self] in self?.send(command) }
+            b.frame = CGRect(x: x, y: (58 - diameter) / 2, width: diameter, height: diameter)
+            b.image = symbol(name, size: symbolSize, weight: .bold)
+            b.imagePosition = .imageOnly
+            b.contentTintColor = filled ? .black : .white
+            b.layer?.cornerRadius = diameter / 2
+            b.layer?.backgroundColor = (filled ? NSColor.white : NSColor.white.withAlphaComponent(0.14)).cgColor
+            b.layer?.borderWidth = filled ? 0 : 1
+            b.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+            addSubview(b)
+            transport.append(b)
+            if command == "playpause" { playButton = b }
+            x += diameter + 18
         }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(.easeInOut(duration: 0.2), value: model.devices)
+        observer = model.observe { [weak self] in self?.reload() }
+        reload()
     }
 
-    private func button(_ symbol: String, size: CGFloat, diameter: CGFloat, filled: Bool = false,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .bold))
-                .foregroundStyle(filled ? Color.black : Color.white)
-                .frame(width: diameter, height: diameter)
-                .background(Circle().fill(filled ? Color.white : Color.white.opacity(0.14)))
-                .overlay(Circle().strokeBorder(.white.opacity(filled ? 0 : 0.18), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(LockPressStyle())
-        .disabled(model.title.isEmpty)
-    }
-}
+    required init?(coder: NSCoder) { fatalError() }
 
-private struct LockPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+    func stop() {
+        if let observer { model.stopObserving(observer) }
+        observer = nil
+    }
+
+    private func reload() {
+        playButton?.image = symbol(model.isPlaying ? "pause.fill" : "play.fill", size: 26, weight: .bold)
+        transport.forEach { $0.isEnabled = !model.title.isEmpty }
+
+        chips.forEach { $0.removeFromSuperview() }
+        chips = []
+        guard model.devices.count > 1 else { return }
+        var x: CGFloat = 10
+        for device in model.devices {
+            let b = ActionButton { [weak self] in self?.send(device.transferCommand) }
+            let color: NSColor = device.isPlaying ? .black : .white
+            b.image = symbol(device.isPlaying ? "speaker.wave.2.fill" : device.systemImage, size: 12, weight: .semibold)
+            b.imagePosition = .imageLeading
+            b.contentTintColor = color
+            b.attributedTitle = NSAttributedString(string: " " + (device.isThisDevice ? "This Mac" : device.name), attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: color])
+            b.lineBreakMode = .byTruncatingTail
+            let width = min(b.intrinsicContentSize.width + 24, 180)
+            guard x + width <= bounds.width - 10 else { break }
+            b.frame = CGRect(x: x, y: 70, width: width, height: 28)
+            b.layer?.cornerRadius = 14
+            b.layer?.backgroundColor = (device.isPlaying ? NSColor.white : NSColor.white.withAlphaComponent(0.14)).cgColor
+            b.layer?.borderWidth = device.isPlaying ? 0 : 1
+            b.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+            addSubview(b)
+            chips.append(b)
+            x += width + 8
+        }
     }
 }
