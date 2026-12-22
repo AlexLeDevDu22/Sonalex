@@ -55,13 +55,15 @@ Mac
   this Mac in one click) and a live spectrum in the cover's colors (no Up Next: no spoilers). Right-click for a menu (Shuffle,
   Repeat, Favorite, Play On ▸, Open Sonalex, Quit). It goes away as soon as the window is back.
 - **Lock screen player**: when the Mac locks, what's playing — on the Mac or on the iPhone —
-  takes the whole screen (macOS's clock and Now Playing widget are covered; Sonalex draws its own
-  clock): a GPU visualizer in the cover's colors driven by the **real spectrum** of the music
-  (an aurora that flows faster with the sound, bars rising from the edges of the cover, ripples
-  on the beats, a spectrum horizon, bokeh), the big cover that leans toward the mouse, the
-  **synced lyrics** filling as they're sung (or the album), the progress, the
-  controls (shuffle, ⏮ ⏯ ⏭, repeat, favorite) and where it plays. The mouse swirls the light,
-  pushes the particles and shows the controls; typing brings the password area back through.
+  takes the screen (macOS's clock and Now Playing widget are covered; Sonalex draws its own
+  clock): a living backdrop made of the cover itself (slowly turning, softly warped), a halo in
+  the colors of the cover's edges, and only as much motion as the song calls for — barely any for
+  a ballad, the bass and beats felt for a club track (from the genre, refined by the sound). The
+  big cover, the **synced lyrics sung word by word** — a smooth karaoke fill for calm songs,
+  words that light up one by one for pop, and for **rap each word punches in** on the attack of
+  the voice — on as many lines as a verse needs, the progress, the controls (shuffle, ⏮ ⏯ ⏭,
+  repeat, favorite) and where it plays. The bottom of the screen stays see-through so macOS's
+  login and password field are always visible. Moving the mouse shows the controls.
   On by default; Music Service → This Mac → **Lock Screen Player**. (Uses a private macOS API,
   like Atoll: only in the Mac app installed from Xcode — Debug —, left out of Release archives
   for the Mac App Store.)

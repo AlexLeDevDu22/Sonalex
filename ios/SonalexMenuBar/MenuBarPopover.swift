@@ -31,6 +31,44 @@ struct PlayDevice: Identifiable, Hashable {
     }
 }
 
+/// How a song feels, for the lock screen: how much the visuals move and how the lyrics are sung.
+/// From its genres when Jellyfin has them; the sound itself refines it (VisualizerEngine).
+enum SongMood: Equatable {
+    /// Ballads, acoustic, jazz, soul, classical…: a smooth karaoke fill, soft visuals.
+    case calm
+    /// Most songs: words light up one by one.
+    case pop
+    /// Rap, hip-hop, trap, drill…: each word punches in, on the beat of the voice.
+    case punch
+    /// Electronic, dance…: words light up, visuals follow the kicks.
+    case dance
+
+    /// nil: the genres don't tell (or there are none, e.g. an online song).
+    static func from(genres: [String]) -> SongMood? {
+        let g = genres.joined(separator: " ").lowercased()
+        guard !g.isEmpty else { return nil }
+        func has(_ words: [String]) -> Bool { words.contains { g.contains($0) } }
+        if has(["rap", "hip hop", "hip-hop", "hiphop", "trap", "drill", "grime", "boom bap", "gangsta"]) { return .punch }
+        if has(["electro", "dance", "house", "techno", "edm", "trance", "dubstep", "drum", "bass music", "club",
+                "afro", "reggaeton", "dancehall", "amapiano"]) { return .dance }
+        if has(["rock", "metal", "punk", "funk", "disco", "grunge"]) { return .pop }
+        if has(["ballad", "acoustic", "classical", "classique", "ambient", "jazz", "soul", "folk", "piano", "chill",
+                "lo-fi", "lofi", "soundtrack", "bossa", "blues", "gospel", "new age", "lounge", "singer-songwriter",
+                "chanson", "opera", "orchestral", "instrumental"]) { return .calm }
+        return .pop
+    }
+
+    /// How strongly the visuals follow the beats (0 calm … 1 energetic), before the sound refines it.
+    var drive: Double {
+        switch self {
+        case .calm: 0.12
+        case .pop: 0.45
+        case .punch: 0.7
+        case .dance: 0.85
+        }
+    }
+}
+
 struct SyncedLine: Hashable {
     let time: Double
     let text: String
@@ -52,6 +90,9 @@ final class MenuBarModel {
     /// Volume of the device that plays (0…1).
     private(set) var volume: Double = 1
     private(set) var isFavorite = false
+    private(set) var genres: [String] = []
+    /// From the genres (nil when they don't tell: the sound decides).
+    private(set) var genreMood: SongMood?
     /// Synced lyrics of the current song (empty when it has none / not loaded yet).
     private(set) var lyrics: [SyncedLine] = []
     private(set) var artwork: ArtworkSet?
@@ -92,6 +133,11 @@ final class MenuBarModel {
         repeatMode = info["repeat"] as? String ?? "off"
         volume = info["volume"] as? Double ?? 1
         isFavorite = info["isFavorite"] as? Bool ?? false
+        let newGenres = info["genres"] as? [String] ?? []
+        if newGenres != genres || genreMood == nil && !newGenres.isEmpty {
+            genres = newGenres
+            genreMood = SongMood.from(genres: newGenres)
+        }
         var lines: [SyncedLine] = []
         if info["lyricsId"] as? String == id {
             for l in info["lyrics"] as? [[String: Any]] ?? [] {

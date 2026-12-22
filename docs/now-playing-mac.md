@@ -267,11 +267,21 @@ Pi (`player-debug.log`, `menuBarUnavailable` with the step and macOS's error).
   key, so the password field keeps the keyboard. Removed on `com.apple.screenIsUnlocked`.
   Setting: `UserDefaults` `mac.lockScreenPlayer` (default on).
   The stage is a Metal fragment shader (compiled at run time; if it can't be, the blurred cover
-  is shown and the error goes to `player-debug.log`) under Core Animation layers (cover, clock,
-  text, lyrics, progress). Each frame it reads `AmbilightAudioSink.bands` and `.spectrum` (48
-  FFT bars: this Mac's audio tap, or what the playing iPhone sends through Connect — `viz`
-  messages carry `b` and `s`), the mouse position (`NSEvent.mouseLocation`: it moves the light,
-  the particles, the cover's tilt and shows the controls) and the time since the last key press
-  (typing reveals the login area). Synced lyrics (else the album; never what's next) come with the bridge's `update` (`lyrics`).
+  is shown and the error goes to `player-debug.log`) over the blurred cover as a texture, under
+  Core Animation layers (cover, clock, text, lyrics, progress). It is calm by design: how much it
+  follows the bass and beats is the song's *drive*, from its genres (`SongMood`: rap → punch,
+  electronic → dance, ballad / jazz / acoustic… → calm, else pop) nudged by what is heard
+  (`VisualizerEngine`: average energy, beats per second; with no genre the sound alone decides
+  after ~8 s). Each frame it reads `AmbilightAudioSink.bands` and `.spectrum` (48 FFT bars: this
+  Mac's audio tap, or what the playing iPhone sends through Connect — `viz` messages carry `b`
+  and `s`), the mouse (`NSEvent.mouseLocation`: a soft light, shows the controls) and the time
+  since the last key press. The stage fades out below the cover (`LockLayout.loginFadeStart`):
+  macOS's login and password field always show through, fully while typing.
+  Synced lyrics (else the album; never what's next) come with the bridge's `update` (`lyrics`)
+  and are laid out word by word (our own wrapping, so a long line wraps cleanly). Word timings
+  are the line's time spread over its syllables; the style follows the mood: a smooth gradient
+  fill (calm), words lighting up with a lift (pop / dance), or words that punch in — scale,
+  glow — snapped to the voice's attacks (`VisualizerEngine.onset`, spectral flux of the
+  250 Hz – 4 kHz bins) for rap.
   SkyLight is private API, loaded with `dlsym`: if a macOS release drops a symbol, the player just
   doesn't show. Keep it out of a Mac App Store submission.

@@ -247,6 +247,8 @@ final class MenuBarController {
             "repeat": player.repeatMode.rawValue,
             "volume": volume,
             "isFavorite": track.map { FavoritesStore.shared.isFavorite($0) } ?? false,
+            // How the lock screen moves and sings the lyrics (rap: word by word; ballads: smooth).
+            "genres": track?.genres ?? [],
             // Synced lyrics of this song ([] while loading / when it has none).
             "lyricsId": lyricsFor ?? "",
             "lyrics": lyricsFor == track?.id ? lyrics : [],
