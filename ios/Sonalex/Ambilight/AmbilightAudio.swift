@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 import MediaToolbox
@@ -34,6 +35,12 @@ final class AmbilightAudioSink: @unchecked Sendable {
     /// Recent band snapshots, so the bars can be shown when the sound actually reaches the ears.
     private var history: [(time: TimeInterval, bands: [Double])] = []
     private var lastPush: TimeInterval = 0
+    /// The real spectrum (FFT) for the Mac's lock screen visualizer, same timing as the bands.
+    static let spectrumBands = 48
+    private var analyzer = SpectrumAnalyzer()
+    private var spectrumHistory: [(time: TimeInterval, levels: [Double])] = []
+    private var lastSpectrumPush: TimeInterval = 0
+    private var spectrumWasRemote = false
 
     func setQueueing(_ on: Bool) {
         lock.lock()
@@ -108,6 +115,13 @@ final class AmbilightAudioSink: @unchecked Sendable {
         if history.count > 240 { history.removeFirst(history.count - 240) }
         lastPush = now
         lastWasRemote = false
+        if spectrumWasRemote { spectrumHistory.removeAll() }
+        for frame in analyzer.feed(mono, rate: rate) {
+            spectrumHistory.append((now - chunkDuration + Double(frame.offset) / rate, frame.levels))
+        }
+        if spectrumHistory.count > 240 { spectrumHistory.removeFirst(spectrumHistory.count - 240) }
+        lastSpectrumPush = now
+        spectrumWasRemote = false
         lowpass = lp
         // Fast attack, slow release, like a VU meter.
         level = rms > level ? level + (rms - level) * 0.6 : level * 0.92
@@ -150,6 +164,33 @@ final class AmbilightAudioSink: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The spectrum (`spectrumBands` bars, low → high, 0…1) to show now, timed like `bands`.
+    func spectrum(localDelay: TimeInterval) -> [Double]? {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSpectrumPush < 0.4, !spectrumHistory.isEmpty else { return nil }
+        let target = now - (spectrumWasRemote ? 0.08 : localDelay)
+        guard let i = spectrumHistory.lastIndex(where: { $0.time <= target }) else { return spectrumHistory.first?.levels }
+        guard i + 1 < spectrumHistory.count else { return spectrumHistory[i].levels }
+        let (a, b) = (spectrumHistory[i], spectrumHistory[i + 1])
+        let f = min(max((target - a.time) / max(b.time - a.time, 0.001), 0), 1)
+        return zip(a.levels, b.levels).map { $0 + ($1 - $0) * f }
+    }
+
+    /// Spectrum received from the device that plays (with its bands, ~20×/s).
+    func pushRemoteSpectrum(_ levels: [Double]) {
+        guard levels.count == Self.spectrumBands else { return }
+        lock.lock()
+        let now = ProcessInfo.processInfo.systemUptime
+        if !spectrumWasRemote { spectrumHistory.removeAll() }
+        spectrumHistory.append((now, levels.map { min(max($0, 0), 1) }))
+        if spectrumHistory.count > 240 { spectrumHistory.removeFirst(spectrumHistory.count - 240) }
+        lastSpectrumPush = now
+        spectrumWasRemote = true
+        lock.unlock()
+    }
+
     /// Chunks captured before `deadline` (systemUptime), oldest first.
     func drain(until deadline: TimeInterval) -> [Chunk] {
         lock.lock()
@@ -176,6 +217,81 @@ final class AmbilightAudioSink: @unchecked Sendable {
         level *= 0.85
         bass *= 0.85
         lock.unlock()
+    }
+}
+
+// MARK: - Spectrum
+
+/// A real spectrum of the music: an FFT of the last 2048 samples every 512, folded into
+/// `AmbilightAudioSink.spectrumBands` log-spaced bars from 40 Hz to 16 kHz (0…1). The levels follow
+/// the loudest bar (ceiling sinking 5 dB/s) so quiet and loud songs both fill the height, and a
+/// +4.5 dB/octave tilt lets the highs show next to the bass. Used under the sink's lock.
+private struct SpectrumAnalyzer {
+    static let size = 2048
+    static let hop = 512
+    private let setup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(SpectrumAnalyzer.size), .FORWARD)
+    private let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized,
+                                     count: SpectrumAnalyzer.size, isHalfWindow: false)
+    private var ring = [Float](repeating: 0, count: SpectrumAnalyzer.size)
+    private var position = 0
+    private var pending = 0
+    private var inReal = [Float](repeating: 0, count: SpectrumAnalyzer.size)
+    private var inImag = [Float](repeating: 0, count: SpectrumAnalyzer.size)
+    private var outReal = [Float](repeating: 0, count: SpectrumAnalyzer.size)
+    private var outImag = [Float](repeating: 0, count: SpectrumAnalyzer.size)
+    private var ceiling: Double = -30
+    private var levels = [Double](repeating: 0, count: AmbilightAudioSink.spectrumBands)
+
+    /// Adds samples; one frame of levels per hop, with the offset (in `mono`) it ends at.
+    mutating func feed(_ mono: UnsafeBufferPointer<Float>, rate: Double) -> [(offset: Int, levels: [Double])] {
+        var frames: [(offset: Int, levels: [Double])] = []
+        for i in 0..<mono.count {
+            ring[position] = max(-1, min(1, mono[i]))
+            position = (position + 1) % Self.size
+            pending += 1
+            if pending >= Self.hop {
+                pending = 0
+                analyse(rate: max(rate, 1))
+                frames.append((i + 1, levels))
+            }
+        }
+        return frames
+    }
+
+    private mutating func analyse(rate: Double) {
+        guard let setup else { return }
+        let n = Self.size
+        for k in 0..<n {
+            inReal[k] = ring[(position + k) % n] * window[k]  // oldest → newest
+            inImag[k] = 0
+        }
+        vDSP_DFT_Execute(setup, inReal, inImag, &outReal, &outImag)
+        let binHz = rate / Double(n)
+        let count = AmbilightAudioSink.spectrumBands
+        let dt = Double(Self.hop) / rate
+        var dbs = [Double](repeating: -120, count: count)
+        var loudest = -120.0
+        for b in 0..<count {
+            let lo = 40 * pow(400, Double(b) / Double(count))
+            let hi = 40 * pow(400, Double(b + 1) / Double(count))
+            let i0 = max(1, Int(lo / binHz))
+            let i1 = min(n / 2 - 1, max(i0, Int(hi / binHz)))
+            var e: Float = 0
+            for k in i0...i1 { e += outReal[k] * outReal[k] + outImag[k] * outImag[k] }
+            let mean = Double(e) / Double(i1 - i0 + 1)
+            let db = 10 * log10(mean + 1e-12) + 4.5 * log2((lo * hi).squareRoot() / 100)
+            dbs[b] = db
+            loudest = max(loudest, db)
+        }
+        ceiling = max(loudest, ceiling - 5 * dt)
+        let range = 48.0
+        for b in 0..<count {
+            var v = (dbs[b] - (ceiling - range)) / range
+            v = pow(min(max(v, 0), 1), 1.8)
+            // Quick to rise (~30 ms), slower to fall (~160 ms): hits stand out, bars don't flicker.
+            let tau = v > levels[b] ? 0.03 : 0.16
+            levels[b] += (v - levels[b]) * (1 - exp(-dt / tau))
+        }
     }
 }
 

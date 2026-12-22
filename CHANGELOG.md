@@ -48,17 +48,27 @@ Online music (YouTube)
   it, background downloads are spaced 20 s apart, and fewer retries per song.
 
 Mac
-- **Menu bar icon when the window is closed**: close Sonalex's window (not ⌘Q) and a ♪ appears in
-  the menu bar — the app keeps running, the music goes on and Atoll stays connected. Click it for
-  the cover, ⏮ ⏯ ⏭, the progress and **where it plays** (move the music from the iPhone to this
-  Mac in one tap); right-click for a menu (Play On ▸, Open Sonalex, Quit). It goes away as soon as
-  the window is back.
-- **Lock screen player**: when the Mac locks, what's playing — on the Mac or on the iPhone — fills
-  the middle of the lock screen: the big cover that breathes with the bass and ripples on beats,
-  the title / artist / album, a spectrum and flowing light in the cover's colors driven by the
-  live sound, the progress, ⏮ ⏯ ⏭ and the devices to play on. The clock and the password stay
-  clear and the keyboard stays on the password. On by default; Music Service → This Mac → **Lock
-  Screen Player**. (Uses a private macOS API, like Atoll: only in the Mac app installed from Xcode — Debug —, left out of Release archives for the Mac App Store.)
+- **Menu bar icon when the window is closed**: close Sonalex's window (not ⌘Q) and the logo's
+  note appears in the menu bar — the app keeps running, the music goes on and Atoll stays
+  connected. Click it for a full player: cover, title, ★ favorite, a progress bar you can click
+  or drag, shuffle · ⏮ ⏯ ⏭ · repeat, the volume, **Play On** (move the music from the iPhone to
+  this Mac in one click) and Up Next (click a song to play it). Right-click for a menu (Shuffle,
+  Repeat, Favorite, Play On ▸, Open Sonalex, Quit). It goes away as soon as the window is back.
+- **Lock screen player**: when the Mac locks, what's playing — on the Mac or on the iPhone —
+  takes the whole screen (macOS's clock and Now Playing widget are covered; Sonalex draws its own
+  clock): a GPU visualizer in the cover's colors driven by the **real spectrum** of the music
+  (an aurora that flows faster with the sound, bars rising from the edges of the cover, ripples
+  on the beats, a spectrum horizon, bokeh), the big cover that leans toward the mouse, the
+  **synced lyrics** filling as they're sung (or the album and Up Next), the progress, the
+  controls (shuffle, ⏮ ⏯ ⏭, repeat, favorite) and where it plays. The mouse swirls the light,
+  pushes the particles and shows the controls; typing brings the password area back through.
+  On by default; Music Service → This Mac → **Lock Screen Player**. (Uses a private macOS API,
+  like Atoll: only in the Mac app installed from Xcode — Debug —, left out of Release archives
+  for the Mac App Store.)
+- The menu bar plug-in never loaded (in a Catalyst app SwiftUI is the iPad one, without
+  `NSHostingView`): it's now AppKit, Core Animation and Metal only.
+- The iPhone sends its real spectrum (FFT) with its visualizer levels through Connect, so the
+  Mac's lock screen moves with what the iPhone plays.
 - `sonalex://` links from Atoll are taken without opening a window again (only `musique://` was).
 
 Fixes (Android)

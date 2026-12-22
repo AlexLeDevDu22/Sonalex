@@ -99,6 +99,11 @@ Sonalex source anymore.
 | `sonalex://volume?level=0.42` | playback volume (0…1) of the playing device, forwarded if it's another one; kept on a transfer |
 | `sonalex://transfer?device=this` | plays on this Mac |
 | `sonalex://transfer?kind=phone` | plays on the iPhone (the first `phone` device); `kind=mac` for the Mac |
+| `sonalex://shuffle` | shuffle on / off |
+| `sonalex://repeat` | next repeat mode (off → all → one) |
+| `sonalex://seek?position=42.5` | moves in the song (seconds) |
+| `sonalex://favorite` | adds / removes the current song from Favorites |
+| `sonalex://jump?id=<uuid>` | plays a song of Up Next (queue entry id, as the menu bar plug-in gets it) |
 
 A transfer resumes **at the same point of the same song**, with the same queue. The device that
 was playing stops. The JSON is rewritten as soon as the server confirms (a few tenths of a second).
@@ -245,17 +250,28 @@ final class SonalexSource {
 
 ## Menu bar icon & lock screen player
 
-The AppKit plug-in `SonalexMenuBar.bundle` (Mac Catalyst can't reach AppKit itself) owns:
+The AppKit plug-in `SonalexMenuBar.bundle` (Mac Catalyst can't reach AppKit itself) owns both.
+It must stay **AppKit / Core Animation / Metal only**: in a Catalyst process SwiftUI resolves to
+the iPad one (`/System/iOSSupport`), which has no `NSHostingView` — a plug-in that uses it fails
+to load (`Symbol not found: NSHostingView`) and nothing shows. Load failures are reported to the
+Pi (`player-debug.log`, `menuBarUnavailable` with the step and macOS's error).
 
-- **the menu bar icon**, shown only while the app has no open window (closed with the red button,
-  not quit): popover player, devices (Connect), Open / Quit;
-- **the lock screen player** (`SonalexMenuBar/LockScreenPlayer.swift`): on
+- **The menu bar icon** (the logo's note, drawn from `docs/app-store/tools/make_icon.py`'s
+  shapes), shown only while the app has no open window (closed with the red button, not quit):
+  popover player (`MenuBarPopover.swift`: favorite, seek, shuffle / repeat, volume, Play On, Up
+  Next), right-click menu.
+- **The lock screen player** (`LockScreenPlayer.swift`, `LockScreenShader.swift`): on
   `com.apple.screenIsLocked` it puts two borderless panels into a SkyLight space at level 400
-  (above the lock screen, like Atoll / SkyLightWindow) — a full-screen "stage" that ignores the
-  mouse (backdrop, cover, visualizer, text) and a small panel with the controls and devices. They
-  are non-activating and never key, so the password field keeps the keyboard. Removed on
-  `com.apple.screenIsUnlocked`. Setting: `UserDefaults` `mac.lockScreenPlayer` (default on).
-  The visualizer reads `AmbilightAudioSink.bands` (this Mac's audio tap, or the bands the playing
-  iPhone sends through Connect) once per frame; with no live bands it drifts gently while playing.
+  (above the lock screen, like Atoll / SkyLightWindow) — a full-screen "stage" that takes no
+  events, and a small panel with the controls and devices. They are non-activating and never
+  key, so the password field keeps the keyboard. Removed on `com.apple.screenIsUnlocked`.
+  Setting: `UserDefaults` `mac.lockScreenPlayer` (default on).
+  The stage is a Metal fragment shader (compiled at run time; if it can't be, the blurred cover
+  is shown and the error goes to `player-debug.log`) under Core Animation layers (cover, clock,
+  text, lyrics, progress). Each frame it reads `AmbilightAudioSink.bands` and `.spectrum` (48
+  FFT bars: this Mac's audio tap, or what the playing iPhone sends through Connect — `viz`
+  messages carry `b` and `s`), the mouse position (`NSEvent.mouseLocation`: it moves the light,
+  the particles, the cover's tilt and shows the controls) and the time since the last key press
+  (typing reveals the login area). Synced lyrics come with the bridge's `update` (`lyrics`).
   SkyLight is private API, loaded with `dlsym`: if a macOS release drops a symbol, the player just
   doesn't show. Keep it out of a Mac App Store submission.

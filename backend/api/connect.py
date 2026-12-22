@@ -145,7 +145,12 @@ class Hub:
 
         elif kind == "viz" and room.active == device.id:
             # Visualizer bars of the playing device (~20/s), for the others to show.
-            await room.broadcast({"type": "viz", "b": msg.get("b")}, exclude=device.id)
+            out = {"type": "viz", "b": msg.get("b")}
+            spectrum = msg.get("s")
+            if isinstance(spectrum, list) and len(spectrum) <= 64 \
+                    and all(isinstance(v, (int, float)) for v in spectrum):
+                out["s"] = spectrum  # the real spectrum, for the Mac's lock screen visualizer
+            await room.broadcast(out, exclude=device.id)
 
         elif kind == "favorite":
             # A device (un)favorited a song: the others update their UI right away.

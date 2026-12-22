@@ -264,7 +264,12 @@ final class ConnectManager {
                     guard let self, self.socket === task else { return }
                     guard self.activeId == self.myId, self.hasOtherDevices, PlayerManager.shared.isPlaying,
                           let bands = AmbilightAudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) else { continue }
-                    self.send(["type": "viz", "b": bands.map { ($0 * 100).rounded() / 100 }])
+                    var viz: [String: Any] = ["type": "viz", "b": bands.map { ($0 * 100).rounded() / 100 }]
+                    // The real spectrum too, for the Mac's lock screen visualizer.
+                    if let spectrum = AmbilightAudioSink.shared.spectrum(localDelay: EqualizerBars.outputDelay) {
+                        viz["s"] = spectrum.map { ($0 * 100).rounded() / 100 }
+                    }
+                    self.send(viz)
                 }
             }
             do {
@@ -342,6 +347,7 @@ final class ConnectManager {
 
         case "viz":
             if isRemote, let bands = msg["b"] as? [Double] { AmbilightAudioSink.shared.pushRemote(bands) }
+            if isRemote, let spectrum = msg["s"] as? [Double] { AmbilightAudioSink.shared.pushRemoteSpectrum(spectrum) }
 
         case "command":
             guard !isRemote, let command = decode(ConnectCommand.self, msg["command"]) else { return }

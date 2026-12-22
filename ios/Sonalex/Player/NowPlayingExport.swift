@@ -100,7 +100,8 @@ final class NowPlayingExport {
         // Skip identical writes (only "updatedAt" changed).
         let signature = "\(track?.id ?? "")|\(isPlaying)|\(Int(elapsed))|\(Int(duration))|"
             + "\(connect.activeId ?? "")|\(connect.devices.map { "\($0.id):\($0.name):\($0.volume ?? -1)" }.joined(separator: ","))"
-            + "|\(PlayerManager.shared.volume)"
+            + "|\(PlayerManager.shared.volume)|\(PlayerManager.shared.shuffle)|\(PlayerManager.shared.repeatMode)"
+            + "|\(track.map { FavoritesStore.shared.isFavorite($0) } ?? false)|\(PlayerManager.shared.upcoming.first?.id.uuidString ?? "")"
         guard signature != lastWritten else { return }
         lastWritten = signature
         MenuBarController.shared.update(track: track, isPlaying: isPlaying, elapsed: elapsed, duration: duration)
@@ -113,7 +114,8 @@ final class NowPlayingExport {
 
     /// `musique://playpause`, `play`, `pause`, `next`, `previous`, `open` (shows Now Playing),
     /// `transfer?device=<id>` / `transfer?device=this` / `transfer?kind=phone|mac` (where it plays),
-    /// `volume?level=0…1` (volume of the device that plays).
+    /// `volume?level=0…1` (volume of the device that plays), `shuffle`, `repeat` (next mode),
+    /// `seek?position=<s>`, `favorite` (toggles the current song), `jump?id=<queue entry>`.
     static func handle(_ url: URL) {
         guard url.scheme == "sonalex" || url.scheme == "musique" else { return }
         let player = PlayerManager.shared
@@ -138,6 +140,16 @@ final class NowPlayingExport {
         case "next": player.next()
         case "previous", "prev": player.previous()
         case "open": if player.current != nil { player.showNowPlaying = true }
+        case "shuffle": player.toggleShuffle()
+        case "repeat": player.cycleRepeat()
+        case "seek":
+            // sonalex://seek?position=<seconds>
+            if let position = params["position"].flatMap(Double.init) { player.seek(to: position) }
+        case "favorite":
+            if let track = player.current { FavoritesStore.shared.toggle(track) }
+        case "jump":
+            // sonalex://jump?id=<queue entry id> — a song of Up Next.
+            if let id = params["id"].flatMap(UUID.init(uuidString:)) { player.jump(to: id) }
         default: break
         }
     }
@@ -162,6 +174,9 @@ final class MenuBarController {
         // The lock screen visualizer: this Mac's audio, or the playing device's through Connect.
         bridge.setBandsProvider {
             (AmbilightAudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
+        }
+        bridge.setSpectrumProvider {
+            (AmbilightAudioSink.shared.spectrum(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
         }
         let player = PlayerManager.shared
         update(track: player.current, isPlaying: player.isPlaying, elapsed: player.currentTime, duration: player.duration)
@@ -203,10 +218,23 @@ final class MenuBarController {
         return bridge
     }
 
+    private var last: (track: Item?, isPlaying: Bool, elapsed: Double, duration: Double)?
+    private var lyricsFor: String?
+    private var lyrics: [[String: Any]] = []
+    private var lyricsTask: Task<Void, Never>?
+
     func update(track: Item?, isPlaying: Bool, elapsed: Double, duration: Double) {
         guard let bridge else { return }
+        last = (track, isPlaying, elapsed, duration)
+        loadLyrics(for: track)
         let connect = ConnectManager.shared
+        let player = PlayerManager.shared
+        // The volume of the device that plays (this Mac's own, or the remote one's as Connect knows it).
+        let volume = connect.isRemote
+            ? (connect.devices.first { $0.id == connect.activeId }?.volume ?? 1)
+            : Double(player.volume)
         bridge.update([
+            "id": track?.id ?? "",
             "title": track?.title ?? "",
             "artist": track?.artistLine ?? "",
             "album": track?.album ?? "",
@@ -215,6 +243,16 @@ final class MenuBarController {
             "isPlaying": isPlaying,
             "elapsed": elapsed,
             "duration": duration,
+            "shuffle": player.shuffle,
+            "repeat": player.repeatMode.rawValue,
+            "volume": volume,
+            "isFavorite": track.map { FavoritesStore.shared.isFavorite($0) } ?? false,
+            "upNext": player.upcoming.prefix(4).map { e -> [String: Any] in
+                ["id": e.id.uuidString, "title": e.track.title, "artist": e.track.artistLine]
+            },
+            // Synced lyrics of this song ([] while loading / when it has none).
+            "lyricsId": lyricsFor ?? "",
+            "lyrics": lyricsFor == track?.id ? lyrics : [],
             // Where it can play (Connect): the popover, the menu and the lock screen move the music.
             "devices": connect.connected ? connect.devices.map { d -> [String: Any] in
                 ["id": d.id, "name": d.name, "kind": d.kind,
@@ -222,6 +260,32 @@ final class MenuBarController {
                  "isThisDevice": d.id == connect.myId]
             } : [],
         ])
+    }
+
+    /// The same info again (after a command, or once the lyrics arrive).
+    func refresh() {
+        guard let last else { return }
+        let player = PlayerManager.shared
+        update(track: player.current ?? last.track, isPlaying: player.isPlaying,
+               elapsed: player.currentTime, duration: player.duration)
+    }
+
+    private func loadLyrics(for track: Item?) {
+        guard let track, track.id != lyricsFor else { return }
+        lyricsFor = track.id
+        lyrics = []
+        lyricsTask?.cancel()
+        let id = track.id
+        lyricsTask = Task { [weak self] in
+            let lines = (try? await JellyfinClient.shared.lyrics(id)) ?? []
+            guard !Task.isCancelled, let self, self.lyricsFor == id else { return }
+            // Synced lines only (a start time each); plain lyrics can't follow the song.
+            self.lyrics = lines.compactMap { line -> [String: Any]? in
+                guard let start = line.start, let text = line.text?.trimmingCharacters(in: .whitespaces) else { return nil }
+                return ["t": Double(start) / 10_000_000, "x": text]
+            }
+            self.refresh()
+        }
     }
 
     private func handle(_ command: String) {
@@ -236,6 +300,10 @@ final class MenuBarController {
             NowPlayingExport.handle(url)
         } else if let url = URL(string: "sonalex://\(command)") {
             NowPlayingExport.handle(url)
+        }
+        // Shuffle, favorite, volume…: the popover / lock screen show the new state right away.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            MainActor.assumeIsolated { MenuBarController.shared.refresh() }
         }
     }
 
