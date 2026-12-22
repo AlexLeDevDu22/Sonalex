@@ -142,22 +142,23 @@ final class LockScreenPlayer {
             #endif
         }
         guard let screen = NSScreen.screens.first else { return send("diag:lockScreen no screen") }
-        let layout = LockLayout(size: screen.frame.size)
 
         let stage = LockScreenWindow(frame: screen.frame, interactive: false)
-        let stageView = LockStageView(model: model, layout: layout, screen: screen, report: send)
+        let stageView = LockStageView(model: model, screen: screen, report: send)
         stageView.paused = asleep
         stage.contentView = stageView
 
-        // Only the controls take clicks: everything else lets the lock screen have them.
-        let rect = layout.controlsRect
-        let controlsFrame = NSRect(x: screen.frame.minX + rect.minX,
-                                   y: screen.frame.minY + layout.size.height - rect.maxY,
-                                   width: rect.width, height: rect.height)
-        let controls = LockScreenWindow(frame: controlsFrame, interactive: true)
-        let controlsView = LockControlsView(size: rect.size, model: model, send: send)
+        // Only the controls take clicks: everything else lets the lock screen have them. Their
+        // window follows the layout (lyrics arriving move the cover to the left, and so on).
+        let layout = stageView.geo
+        let controls = LockScreenWindow(frame: Self.windowFrame(layout.controlsRect, on: screen), interactive: true)
+        let controlsView = LockControlsView(layout: layout, model: model, send: send)
         controls.contentView = controlsView
         stageView.controlsWindow = controls
+        stageView.onLayout = { [weak controls, weak controlsView] layout in
+            controls?.setFrame(LockScreenPlayer.windowFrame(layout.controlsRect, on: screen), display: true)
+            controlsView?.apply(layout)
+        }
 
         stage.alphaValue = 0
         controls.alphaValue = 0
@@ -194,6 +195,14 @@ final class LockScreenPlayer {
     }
 }
 
+extension LockScreenPlayer {
+    /// A top-left rect of the layout as a window frame on this screen.
+    static func windowFrame(_ r: CGRect, on screen: NSScreen) -> NSRect {
+        NSRect(x: screen.frame.minX + r.minX, y: screen.frame.minY + screen.frame.height - r.maxY,
+               width: r.width, height: r.height)
+    }
+}
+
 /// A borderless, see-through panel that can show without a login, never takes the keyboard and
 /// never activates the app (the password field keeps the focus).
 private final class LockScreenWindow: NSPanel {
@@ -220,32 +229,106 @@ private final class LockScreenWindow: NSPanel {
 
 // MARK: - Layout
 
-/// Where things go, in the screen's top-left coordinates: the clock top left, the big cover on the
-/// left, the title / lyrics / progress / controls in a column on its right. Everything stays above
-/// the bottom quarter, where macOS shows the login (avatar, name, password): the stage fades out
-/// there, so it's always visible.
-struct LockLayout {
+/// Where everything goes, in the screen's top-left coordinates, worked out from the screen itself
+/// (a 13" MacBook up to an ultrawide display: one design unit `k`, no fixed sizes) and from what
+/// there is to show:
+/// - with synced lyrics: the cover on the left with the title, progress and controls right under
+///   it, the lyrics on the right, the clock top right — Apple Music's full-screen player;
+/// - without lyrics (or on a tall screen): the cover and all of it centered.
+/// Everything stays above the bottom quarter, where macOS shows the login (avatar, password).
+struct LockLayout: Equatable {
     let size: CGSize
+    /// Cover on the left, lyrics on the right.
+    let split: Bool
+    /// "Playing on …" under the artist.
+    let remote: Bool
+    /// The devices to play on, under the controls.
+    let devices: Bool
+    /// The design unit: 1 on a 14" MacBook Pro (1512 × 982 points).
+    let k: CGFloat
+    /// Content goes from `top` to `bottom`; below is the login.
+    let top: CGFloat
+    let bottom: CGFloat
+    let coverRect: CGRect
+    let lyricsRect: CGRect
+    /// The clock's right edge (it sits top right).
+    let clockRight: CGFloat
+    let titleSize: CGFloat
+    let artistSize: CGFloat
+    let badgeSize: CGFloat
+    let timeSize: CGFloat
+    let lyricSize: CGFloat
+    let clockSize: CGFloat
+    let dateSize: CGFloat
 
-    var cover: CGFloat { min(size.height * 0.54, size.width * 0.35) }
-    var coverCenter: CGPoint { CGPoint(x: size.width * 0.31, y: size.height * 0.44) }
-    var coverRect: CGRect {
-        CGRect(x: coverCenter.x - cover / 2, y: coverCenter.y - cover / 2, width: cover, height: cover)
+    /// The height a line of text of this size takes.
+    static func lh(_ size: CGFloat) -> CGFloat { ceil(size * 1.22) + 2 }
+
+    init(size: CGSize, lyrics: Bool, remote: Bool, devices: Bool) {
+        self.size = size
+        self.remote = remote
+        self.devices = devices
+        let w = size.width, h = size.height
+        let k = min(max(min(w / 1512, h / 982), 0.8), 1.6)
+        self.k = k
+        top = max(h * 0.07, 40)
+        bottom = h * 0.735
+        let side = max(w * 0.065, 56 * k)
+        let contentHeight = bottom - top
+        // Ultrawide: the content keeps sensible proportions, centered.
+        let contentWidth = min(w - 2 * side, contentHeight * 2.4)
+        let x0 = (w - contentWidth) / 2
+        split = lyrics && contentWidth / contentHeight > 1.2
+        titleSize = 30 * k
+        artistSize = 22 * k
+        badgeSize = 11.5 * k
+        timeSize = 12 * k
+        lyricSize = min(max(contentHeight * 0.062, 28), 64)
+        clockSize = 60 * k
+        dateSize = 15 * k
+
+        let lh = Self.lh
+        var info = 28 * k + lh(titleSize) + 2 * k + lh(artistSize)
+        if remote { info += 6 * k + lh(badgeSize) }
+        info += 24 * k + 5 * k + 9 * k + lh(timeSize) + 14 * k + 58 * k
+        if devices { info += 14 * k + 30 * k }
+        let side0 = floor(min(contentHeight - info, split ? contentWidth * 0.40 : contentWidth * 0.55))
+        let s = max(side0, 160)
+        let blockTop = top + max(0, contentHeight - s - info) / 2
+        let coverX = split ? x0 : (w - s) / 2
+        coverRect = CGRect(x: coverX, y: blockTop, width: s, height: s)
+        let gap = min(max(contentWidth * 0.08, 60 * k), 150 * k)
+        let lyricsX = coverX + s + gap
+        clockRight = split ? x0 + contentWidth : w - side
+        let lyricsTop = top + lh(dateSize) + lh(clockSize) + 26 * k
+        lyricsRect = CGRect(x: lyricsX, y: lyricsTop, width: max(0, x0 + contentWidth - lyricsX),
+                            height: max(0, blockTop + s + info - lyricsTop))
     }
-    var columnRect: CGRect {
-        let x = coverRect.maxX + size.width * 0.06
-        return CGRect(x: x, y: coverRect.minY, width: min(size.width - x - size.width * 0.055, 780), height: cover)
-    }
-    /// The controls and devices, at the bottom of the column (their own clickable window).
-    var controlsHeight: CGFloat { 112 }
+
+    // The block under the cover, top to bottom.
+    var titleY: CGFloat { coverRect.maxY + 28 * k }
+    var artistY: CGFloat { titleY + Self.lh(titleSize) + 2 * k }
+    var badgeY: CGFloat { artistY + Self.lh(artistSize) + 6 * k }
+    var progressY: CGFloat { (remote ? badgeY + Self.lh(badgeSize) : artistY + Self.lh(artistSize)) + 24 * k }
+    var timesY: CGFloat { progressY + 14 * k }
+    /// The transport row (58k tall).
+    var transportY: CGFloat { timesY + Self.lh(timeSize) + 14 * k }
+    /// The device chips (30k tall).
+    var devicesY: CGFloat { transportY + 72 * k }
+    var infoBottom: CGFloat { devices ? devicesY + 30 * k : transportY + 58 * k }
+
+    /// The clickable window: from the title row (the star) to the end of the block.
     var controlsRect: CGRect {
-        CGRect(x: columnRect.minX - 10, y: coverRect.maxY - controlsHeight, width: columnRect.width + 20,
-               height: controlsHeight)
+        CGRect(x: coverRect.minX - 12 * k, y: titleY - 6 * k, width: coverRect.width + 24 * k,
+               height: infoBottom - titleY + 12 * k)
     }
-    var clockOrigin: CGPoint { CGPoint(x: size.width * 0.055, y: size.height * 0.04) }
+
     /// Below this the stage fades out: macOS's login (avatar, name, password) shows through.
-    var loginFadeStart: CGFloat { max(coverRect.maxY + 10, size.height * 0.72) }
-    var loginFadeEnd: CGFloat { loginFadeStart + size.height * 0.06 }
+    var loginFadeStart: CGFloat { max(bottom + 14 * k, size.height * 0.745) }
+    var loginFadeEnd: CGFloat { min(loginFadeStart + size.height * 0.09, size.height) }
+    /// How much of the stage stays over the login while nobody touches anything (all of it goes
+    /// as soon as the mouse moves or a key is pressed).
+    static let loginIdleAlpha: CGFloat = 0.62
 }
 
 // MARK: - Audio → motion
@@ -596,7 +679,7 @@ private enum LyricStyle {
     case sweep
     /// Words light up one by one with a small lift.
     case pop
-    /// Each word punches in — bigger, glowing — snapped to the attacks of the voice (rap).
+    /// Each word punches in — bigger, flashing — snapped to the attacks of the voice (rap).
     case punch
 
     init(_ mood: SongMood) {
@@ -619,6 +702,9 @@ private final class LyricRow {
     var height: CGFloat = 0
     /// From the top of the stack.
     var top: CGFloat = 0
+    /// An instrumental break (an empty line): three breathing dots.
+    var isBreak = false
+    var blur: CGFloat = -1
     // While it's the line being sung:
     var lit: [CATextLayer] = []
     var masks: [CAGradientLayer] = []
@@ -628,16 +714,18 @@ private final class LyricRow {
     var style = LyricStyle.pop
 }
 
-/// The visualizer (GPU, or the blurred cover if Metal isn't there) with Core Animation layers on
-/// top, stepped by the display link. Layers use AppKit's bottom-left coordinates: `flip` turns the
+/// The backdrop (GPU, or the blurred cover if Metal isn't there) with Core Animation layers on top,
+/// stepped by the display link. Layers use AppKit's bottom-left coordinates: `flip` turns the
 /// layout's top-left rects into them. The mouse is read each frame (the window takes no events).
 final class LockStageView: NSView {
     private let model: MenuBarModel
-    private let geo: LockLayout
+    private(set) var geo: LockLayout
     private let scale: CGFloat
     private let screenFrame: CGRect
     private let report: (String) -> Void
     weak var controlsWindow: NSWindow?
+    /// The layout changed (lyrics arrived, another device plays…): the controls follow.
+    var onLayout: ((LockLayout) -> Void)?
     private let root = CALayer()
 
     private var renderer: StageRenderer?
@@ -655,22 +743,20 @@ final class LockStageView: NSView {
     private let coverNote = CALayer()
     private let coverImage = CALayer()
 
-    private let badgeLayer = CATextLayer()
     private let titleLayer = CATextLayer()
     private let artistLayer = CATextLayer()
+    private let badgeLayer = CATextLayer()
 
     private let lyricsContainer = CALayer()
     private let lyricsStack = CALayer()
+    private let lyricsFade = CAGradientLayer()
     private var rows: [LyricRow] = []
     private var lyricsStackHeight: CGFloat = 0
     private var lyricsKey = ""
     private var activeLyric = Int.min
 
-    private let infoLayer = CALayer()       // the album, when there are no lyrics
-    private var infoKey = ""
-
     private let track = CALayer()
-    private let trackFill = CAGradientLayer()
+    private let trackFill = CALayer()
     private let elapsedLayer = CATextLayer()
     private let remainingLayer = CATextLayer()
 
@@ -678,20 +764,20 @@ final class LockStageView: NSView {
     private var observer: UUID?
     private var shownArtwork: CGImage?
     private var songId = ""
-    private var region = CGRect.zero        // lyrics / album area (top-left)
-    private var restScale: CGFloat = 0.95
+    private var noteSide: CGFloat = 0
+    private var restScale: CGFloat = 0.92
     private var drive: Double = 0.4
     private var lastTimes = ""
     private var lastClock = ""
     private var mouse = CGPoint.zero
     private var lastMouseMove: TimeInterval = 0
-    private var mouseActive: Double = 0
+    private var mouseMoved = false
     private var reveal: Double = 0
     private var controlsAlpha: CGFloat = 0
     private var started: TimeInterval = 0
     var paused = false { didSet { link?.isPaused = paused } }
 
-    private static let upcomingOpacity: [Float] = [0.5, 0.32, 0.2, 0.12]
+    private static let upcomingOpacity: [Float] = [0.42, 0.3, 0.2, 0.12]
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter()
         f.setLocalizedDateFormatFromTemplate("jmm")
@@ -702,23 +788,26 @@ final class LockStageView: NSView {
         f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
         return f
     }()
+    private static let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
 
-    init(model: MenuBarModel, layout: LockLayout, screen: NSScreen, report: @escaping (String) -> Void) {
+    init(model: MenuBarModel, screen: NSScreen, report: @escaping (String) -> Void) {
         self.model = model
-        self.geo = layout
+        self.geo = LockLayout(size: screen.frame.size, lyrics: !model.lyrics.isEmpty,
+                              remote: model.remoteDevice != nil, devices: model.devices.count > 1)
         self.scale = screen.backingScaleFactor
         self.screenFrame = screen.frame
         self.report = report
-        super.init(frame: CGRect(origin: .zero, size: layout.size))
+        super.init(frame: CGRect(origin: .zero, size: screen.frame.size))
         // Layer-hosting: the tree is ours, AppKit doesn't touch it.
         layer = root
         wantsLayer = true
+        layerUsesCoreImageFilters = true  // the soft blur of the lyrics that aren't sung
         root.frame = bounds
         root.contentsScale = scale
         do {
             // Soft light needs no Retina resolution (and keeps the GPU cool); the crisp parts are
             // layers on top.
-            let r = try StageRenderer(size: layout.size, renderScale: min(scale, 1.0))
+            let r = try StageRenderer(size: geo.size, renderScale: min(scale, 1.0))
             renderer = r
             root.addSublayer(r.layer)
             report("diag:lockScreen visualizer metal")
@@ -736,10 +825,6 @@ final class LockStageView: NSView {
             container.addSublayer(fallbackDim)
             // Same fade at the bottom as the shader: the login shows through.
             fallbackFade.frame = bounds
-            fallbackFade.colors = [NSColor.black, .black, NSColor.black.withAlphaComponent(0.18)].map(\.cgColor)
-            let h = layout.size.height
-            fallbackFade.locations = [0, NSNumber(value: Double(layout.loginFadeStart / h)),
-                                      NSNumber(value: Double(min(layout.loginFadeEnd / h, 1)))]
             fallbackFade.startPoint = CGPoint(x: 0.5, y: 1)
             fallbackFade.endPoint = CGPoint(x: 0.5, y: 0)
             container.mask = fallbackFade
@@ -777,7 +862,13 @@ final class LockStageView: NSView {
         NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .kern: kern])
     }
 
-    private func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) + 2 }
+    private func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont { .systemFont(ofSize: size, weight: weight) }
+
+    private func rounded(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+        return NSFont(descriptor: descriptor, size: size) ?? base
+    }
 
     private func textLayer(_ l: CATextLayer, shadow: Bool = true) {
         l.contentsScale = scale
@@ -785,75 +876,53 @@ final class LockStageView: NSView {
         l.isWrapped = false
         if shadow {
             l.shadowColor = NSColor.black.cgColor
-            l.shadowOpacity = 0.45
-            l.shadowRadius = 10
-            l.shadowOffset = CGSize(width: 0, height: -2)
+            l.shadowOpacity = 0.25
+            l.shadowRadius = 14
+            l.shadowOffset = .zero
         }
         root.addSublayer(l)
     }
 
-    /// The glow of sung words: the cover's first color, lifted.
+    /// The color of what's on: the cover's first color, lifted.
     private var accent: NSColor { model.palette[0].blended(withFraction: 0.3, of: .white) ?? .white }
 
     private func build() {
-        let c = geo.cover
-        let r = c * 0.05
-
         textLayer(clockLayer)
         textLayer(dateLayer)
+        clockLayer.alignmentMode = .right
+        dateLayer.alignmentMode = .right
 
-        // The cover (flat: no tilt, no reflection over it).
-        let coverRect = flip(geo.coverRect)
-        coverFrame.bounds = CGRect(x: 0, y: 0, width: c, height: c)
-        coverFrame.position = CGPoint(x: coverRect.midX, y: coverRect.midY)
+        // The cover: flat, big, a soft deep shadow, a hairline edge. Nothing ever goes over it.
         coverFrame.shadowColor = NSColor.black.cgColor
         coverFrame.shadowOpacity = 0.55
-        coverFrame.shadowRadius = c * 0.08
-        coverFrame.shadowOffset = CGSize(width: 0, height: -c * 0.04)
-        coverFrame.shadowPath = CGPath(roundedRect: coverFrame.bounds, cornerWidth: r, cornerHeight: r, transform: nil)
-        coverClip.frame = coverFrame.bounds
-        coverClip.cornerRadius = r
         coverClip.cornerCurve = .continuous
         coverClip.masksToBounds = true
         coverClip.borderWidth = 1
-        coverClip.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
-        coverGradient.frame = coverClip.bounds
+        coverClip.borderColor = NSColor.white.withAlphaComponent(0.1).cgColor
         coverGradient.startPoint = CGPoint(x: 0, y: 1)
         coverGradient.endPoint = CGPoint(x: 1, y: 0)
-        let note = c * 0.3
-        coverNote.frame = CGRect(x: (c - note) / 2, y: (c - note) / 2, width: note, height: note)
         coverNote.contentsGravity = .resizeAspect
-        coverNote.contents = tinted(symbol("music.note", size: note, weight: .medium), .white.withAlphaComponent(0.8))
-        coverImage.frame = coverClip.bounds
         coverImage.contentsGravity = .resizeAspectFill
         [coverGradient, coverNote, coverImage].forEach(coverClip.addSublayer)
         coverFrame.addSublayer(coverClip)
         root.addSublayer(coverFrame)
 
-        textLayer(badgeLayer, shadow: false)
         textLayer(titleLayer)
         textLayer(artistLayer)
+        textLayer(badgeLayer, shadow: false)
 
         // Lyrics: a stack that slides, faded at the top and bottom of its area.
         lyricsContainer.masksToBounds = true
-        let fade = CAGradientLayer()
-        fade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
-        fade.locations = [0, 0.14, 0.82, 1]
-        fade.startPoint = CGPoint(x: 0.5, y: 1)
-        fade.endPoint = CGPoint(x: 0.5, y: 0)
-        lyricsContainer.mask = fade
+        lyricsFade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
+        lyricsFade.locations = [0, 0.16, 0.8, 1]
+        lyricsFade.startPoint = CGPoint(x: 0.5, y: 1)
+        lyricsFade.endPoint = CGPoint(x: 0.5, y: 0)
+        lyricsContainer.mask = lyricsFade
         lyricsContainer.addSublayer(lyricsStack)
         root.addSublayer(lyricsContainer)
-        root.addSublayer(infoLayer)
 
-        track.backgroundColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        track.cornerRadius = 2.5
-        trackFill.startPoint = CGPoint(x: 0, y: 0.5)
-        trackFill.endPoint = CGPoint(x: 1, y: 0.5)
-        trackFill.cornerRadius = 2.5
-        trackFill.shadowOpacity = 0.6
-        trackFill.shadowRadius = 6
-        trackFill.shadowOffset = .zero
+        track.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        trackFill.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
         track.addSublayer(trackFill)
         root.addSublayer(track)
         textLayer(elapsedLayer, shadow: false)
@@ -863,19 +932,20 @@ final class LockStageView: NSView {
 
     // MARK: Content
 
-    /// Song, cover, colors or lyrics changed.
+    /// Song, cover, colors, lyrics or devices changed.
     private func reload() {
         if model.id != songId {
             songId = model.id
             model.engine.newSong(at: CACurrentMediaTime())
         }
+        let next = LockLayout(size: geo.size, lyrics: !model.lyrics.isEmpty,
+                              remote: model.remoteDevice != nil, devices: model.devices.count > 1)
+        let moved = next != geo
+        geo = next
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let palette = model.palette
-        coverGradient.colors = palette.prefix(3).map(\.cgColor)
-        trackFill.colors = [palette[0].cgColor, palette[1].cgColor]
-        trackFill.shadowColor = palette[0].cgColor
-
+        coverGradient.colors = model.palette.prefix(3).map(\.cgColor)
         let art = model.artwork
         if art?.coverImage !== shownArtwork {
             shownArtwork = art?.coverImage
@@ -889,72 +959,91 @@ final class LockStageView: NSView {
             fallback.contents = art?.backdrop
             renderer?.setArtwork(art?.backdrop)
         }
-        layoutColumn()
         CATransaction.commit()
+
+        applyLayout(animated: moved && started > 0)
+        if moved { onLayout?(geo) }
+        if geo.split {
+            buildLyrics()
+        } else if !rows.isEmpty {
+            clearLyrics()
+        }
     }
 
-    /// The column, top to bottom: "Playing on …", title, artist; the lyrics (or the album); and
-    /// from the bottom: the controls' window, the progress.
-    private func layoutColumn() {
-        let col = geo.columnRect
-        let width = col.width
-        var y = col.minY
+    /// Puts every layer where the layout says (gliding there when the layout changes on screen).
+    private func applyLayout(animated: Bool) {
+        let g = geo
+        let k = g.k
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.7)
+        CATransaction.setAnimationTimingFunction(Self.ease)
 
+        let side = g.coverRect.width
+        let radius = side * 0.03
+        let cover = flip(g.coverRect)
+        coverFrame.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        coverFrame.position = CGPoint(x: cover.midX, y: cover.midY)
+        coverFrame.shadowRadius = side * 0.07
+        coverFrame.shadowOffset = CGSize(width: 0, height: -side * 0.045)
+        coverFrame.shadowPath = CGPath(roundedRect: coverFrame.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        coverClip.frame = coverFrame.bounds
+        coverClip.cornerRadius = radius
+        coverGradient.frame = coverClip.bounds
+        let note = side * 0.3
+        coverNote.frame = CGRect(x: (side - note) / 2, y: (side - note) / 2, width: note, height: note)
+        if note != noteSide {
+            noteSide = note
+            coverNote.contents = tinted(symbol("music.note", size: note, weight: .medium), .white.withAlphaComponent(0.8))
+        }
+        coverImage.frame = coverClip.bounds
+
+        // Title, artist, "Playing on …": under the cover, left with lyrics, centered without. The
+        // star sits at the end of the title row (in the controls' window).
+        let star = 34 * k
+        let align: CATextLayerAlignmentMode = g.split ? .left : .center
+        let textX = g.split ? g.coverRect.minX : g.coverRect.minX + star
+        let textWidth = max(0, side - (g.split ? star : 2 * star))
+        for l in [titleLayer, artistLayer, badgeLayer] { l.alignmentMode = align }
+        titleLayer.string = text(model.title, font(g.titleSize, .bold))
+        titleLayer.frame = flip(CGRect(x: textX, y: g.titleY, width: textWidth, height: LockLayout.lh(g.titleSize)))
+        artistLayer.string = text(model.artist, font(g.artistSize, .medium), NSColor.white.withAlphaComponent(0.62))
+        artistLayer.frame = flip(CGRect(x: textX, y: g.artistY, width: textWidth, height: LockLayout.lh(g.artistSize)))
         if let remote = model.remoteDevice {
             badgeLayer.isHidden = false
-            let font = NSFont.systemFont(ofSize: 12, weight: .bold)
-            badgeLayer.string = text("PLAYING ON \(remote.name.uppercased())", font, accent, kern: 1.4)
-            badgeLayer.frame = flip(CGRect(x: col.minX, y: y, width: width, height: lineHeight(font)))
-            y += lineHeight(font) + 8
+            badgeLayer.string = text("PLAYING ON \(remote.name.uppercased())", font(g.badgeSize, .heavy), accent, kern: 1.2 * k)
+            badgeLayer.frame = flip(CGRect(x: textX, y: g.badgeY, width: textWidth, height: LockLayout.lh(g.badgeSize)))
         } else {
             badgeLayer.isHidden = true
         }
 
-        let hasLyrics = !model.lyrics.isEmpty
-        let titleFont = NSFont.systemFont(ofSize: min(geo.cover * 0.11, 64), weight: .heavy)
-        let title = text(model.title, titleFont)
-        let needed = ceil(title.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                             options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
-        let lines: CGFloat = !hasLyrics && needed > lineHeight(titleFont) * 1.4 ? 2 : 1
-        titleLayer.string = title
-        titleLayer.isWrapped = lines > 1
-        titleLayer.frame = flip(CGRect(x: col.minX, y: y, width: width, height: lineHeight(titleFont) * lines))
-        y += lineHeight(titleFont) * lines + 2
-
-        let artistFont = NSFont.systemFont(ofSize: titleFont.pointSize * 0.46, weight: .semibold)
-        artistLayer.string = text(model.artist, artistFont, NSColor.white.withAlphaComponent(0.78))
-        artistLayer.frame = flip(CGRect(x: col.minX, y: y, width: width, height: lineHeight(artistFont)))
-        y += lineHeight(artistFont)
-
-        let trackY = geo.controlsRect.minY - 40
         let hasProgress = model.duration > 0
         track.isHidden = !hasProgress
         elapsedLayer.isHidden = !hasProgress
         remainingLayer.isHidden = !hasProgress
-        track.frame = flip(CGRect(x: col.minX, y: trackY, width: width, height: 5))
-        let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        elapsedLayer.frame = flip(CGRect(x: col.minX, y: trackY + 11, width: width, height: lineHeight(timeFont)))
+        track.frame = flip(CGRect(x: g.coverRect.minX, y: g.progressY, width: side, height: 5 * k))
+        track.cornerRadius = 2.5 * k
+        trackFill.cornerRadius = 2.5 * k
+        elapsedLayer.frame = flip(CGRect(x: g.coverRect.minX, y: g.timesY, width: side, height: LockLayout.lh(g.timeSize)))
         remainingLayer.frame = elapsedLayer.frame
+        lastTimes = ""
+        lastClock = ""
 
-        region = CGRect(x: col.minX, y: y + 18, width: width, height: max(0, trackY - 20 - (y + 18)))
-        lyricsContainer.frame = flip(region)
-        lyricsContainer.mask?.frame = lyricsContainer.bounds
-        infoLayer.frame = flip(region)
-        lyricsContainer.isHidden = !hasLyrics
-        infoLayer.isHidden = hasLyrics
-        if hasLyrics {
-            buildLyrics()
-        } else {
-            rows.forEach { $0.container.removeFromSuperlayer() }
-            rows = []
-            lyricsKey = ""
-            buildInfo()
+        lyricsContainer.isHidden = !g.split
+        lyricsContainer.frame = flip(g.lyricsRect)
+        lyricsFade.frame = lyricsContainer.bounds
+
+        if renderer == nil {
+            let h = g.size.height
+            fallbackFade.colors = [NSColor.black, .black, NSColor.black.withAlphaComponent(LockLayout.loginIdleAlpha)].map(\.cgColor)
+            fallbackFade.locations = [0, NSNumber(value: Double(g.loginFadeStart / h)), NSNumber(value: Double(g.loginFadeEnd / h))]
         }
+        CATransaction.commit()
     }
 
     // MARK: Lyrics
 
-    private var lyricFont: NSFont { NSFont.systemFont(ofSize: min(geo.cover * 0.068, 38), weight: .bold) }
+    private var lyricFont: NSFont { font(geo.lyricSize, .bold) }
 
     /// Syllables, roughly: groups of vowels (French and English alike), at least one.
     private static func syllables(_ word: String) -> Double {
@@ -969,22 +1058,34 @@ final class LockStageView: NSView {
         return Double(max(count, 1))
     }
 
-    private func buildLyrics() {
-        let key = "\(model.id)|\(model.lyrics.count)|\(Int(region.width))|\(Int(region.height))"
-        guard key != lyricsKey else { return }
-        lyricsKey = key
+    private func clearLyrics() {
         rows.forEach { $0.container.removeFromSuperlayer() }
         rows = []
+        lyricsKey = ""
         activeLyric = Int.min
+    }
+
+    private func buildLyrics() {
+        let region = geo.lyricsRect
+        let key = "\(model.id)|\(model.lyrics.count)|\(Int(region.width))|\(Int(region.height))|\(Int(geo.lyricSize))"
+        guard key != lyricsKey else { return }
+        clearLyrics()
+        lyricsKey = key
         let width = region.width
         let font = lyricFont
-        let lh = lineHeight(font)
+        // Tight lines like Apple Music; each word's layer is tall enough for its descenders.
+        let pitch = ceil(geo.lyricSize * 1.18)
+        let wordHeight = ceil(font.ascender - font.descender) + 4
+        let lineGap = geo.lyricSize * 0.5
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
         var top: CGFloat = 0
         for line in model.lyrics {
             let row = LyricRow()
             var words = line.text.split(separator: " ").map(String.init)
-            if words.isEmpty { words = ["♪"] }
+            if words.isEmpty || words == ["♪"] {
+                row.isBreak = true
+                words = ["•  •  •"]
+            }
             // Our own wrapping: word frames, top-left within the line.
             var frames: [CGRect] = []
             var x: CGFloat = 0
@@ -996,12 +1097,12 @@ final class LockStageView: NSView {
                     lineIndex += 1
                     x = 0
                 }
-                frames.append(CGRect(x: x, y: lineIndex * lh, width: min(w, width), height: lh))
+                frames.append(CGRect(x: x, y: lineIndex * pitch, width: min(w, width), height: wordHeight))
                 row.texts.append(string)
                 row.weights.append(Self.syllables(word))
                 x += w + space
             }
-            row.height = (lineIndex + 1) * lh
+            row.height = lineIndex * pitch + wordHeight
             row.top = top
             row.container.anchorPoint = CGPoint(x: 0, y: 0.5)
             row.container.frame = CGRect(x: 0, y: 0, width: width, height: row.height)
@@ -1015,13 +1116,16 @@ final class LockStageView: NSView {
             }
             lyricsStack.addSublayer(row.container)
             rows.append(row)
-            top += row.height + 16
+            top += row.height + lineGap
         }
-        lyricsStackHeight = max(top - 16, 1)
+        lyricsStackHeight = max(top - lineGap, 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         lyricsStack.frame = CGRect(x: 0, y: 0, width: width, height: lyricsStackHeight)
         for row in rows {
             row.container.frame = CGRect(x: 0, y: lyricsStackHeight - row.top - row.height, width: width, height: row.height)
         }
+        CATransaction.commit()
         place(active: -1, animated: false)
     }
 
@@ -1030,33 +1134,41 @@ final class LockStageView: NSView {
         LyricStyle(model.genreMood ?? model.engine.measuredMood(at: CACurrentMediaTime()) ?? .pop)
     }
 
-    /// Slides the stack so the line being sung sits a third of the way down, dims the others, and
-    /// prepares the new line's words (bright copies, timing).
+    /// Slides the stack so the line being sung sits under the top third, dims (and softly blurs)
+    /// the others more the farther they are, and prepares the new line's words.
     private func place(active: Int, animated: Bool) {
         guard !rows.isEmpty else { return }
         if activeLyric >= 0, activeLyric < rows.count, activeLyric != active { deactivate(rows[activeLyric]) }
         activeLyric = active
+        let region = geo.lyricsRect
         let anchor = min(max(active, 0), rows.count - 1)
         let stackTop = region.height * 0.30 - rows[anchor].top
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
-        CATransaction.setAnimationDuration(0.7)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1))
+        CATransaction.setAnimationDuration(0.75)
+        CATransaction.setAnimationTimingFunction(Self.ease)
         lyricsStack.position = CGPoint(x: region.width / 2, y: region.height - stackTop - lyricsStackHeight / 2)
         for (i, row) in rows.enumerated() {
-            let d = i - active
+            let d = active < 0 ? i + 1 : i - active
             let opacity: Float
-            if active < 0 {
-                opacity = i == 0 ? 0.5 : 0.28
-            } else if d == 0 {
+            if d == 0 {
                 opacity = 1
             } else if d > 0 {
-                opacity = Self.upcomingOpacity[min(d - 1, 3)]
+                opacity = d > 6 ? 0 : Self.upcomingOpacity[min(d - 1, 3)]
             } else {
-                opacity = 0.16
+                opacity = d < -3 ? 0 : 0.2
             }
             row.container.opacity = opacity
-            row.container.transform = d == 0 ? CATransform3DIdentity : CATransform3DMakeScale(0.93, 0.93, 1)
+            // Out of focus with distance, like Apple Music (only the few that show).
+            let blur: CGFloat = d == 0 || opacity == 0 ? 0 : min(CGFloat(abs(d)), 3) * 1.1 * geo.k
+            if blur != row.blur {
+                row.blur = blur
+                if blur > 0, let filter = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: blur]) {
+                    row.container.filters = [filter]
+                } else {
+                    row.container.filters = nil
+                }
+            }
         }
         CATransaction.commit()
         if active >= 0 { activate(active) }
@@ -1067,6 +1179,18 @@ final class LockStageView: NSView {
         guard index < rows.count, index < lyrics.count else { return }
         let row = rows[index]
         row.style = currentStyle()
+        if row.isBreak {
+            // An instrumental break: the dots breathe until the voice comes back.
+            let breathe = CABasicAnimation(keyPath: "opacity")
+            breathe.fromValue = 0.3
+            breathe.toValue = 1
+            breathe.duration = 1.1
+            breathe.autoreverses = true
+            breathe.repeatCount = .infinity
+            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            row.words.first?.add(breathe, forKey: "breathe")
+            return
+        }
         // When each word is sung: the line's time spread over its syllables. Rap is dense, ballads
         // stretch over the whole gap to the next line.
         let start = lyrics[index].time
@@ -1092,17 +1216,16 @@ final class LockStageView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let glow = accent.cgColor
         for (i, word) in row.words.enumerated() {
-            word.opacity = row.style == .sweep ? 0.36 : 0.32
+            word.opacity = 0.36
             let lit = CATextLayer()
             lit.contentsScale = scale
             lit.string = row.texts[i]
             lit.frame = word.frame
-            lit.shadowColor = glow
+            lit.shadowColor = NSColor.white.cgColor
             lit.shadowOffset = .zero
-            lit.shadowRadius = row.style == .sweep ? 6 : 9
-            lit.shadowOpacity = row.style == .sweep ? 0.45 : 0.6
+            lit.shadowRadius = 8 * geo.k
+            lit.shadowOpacity = 0.32
             if row.style == .sweep {
                 let mask = CAGradientLayer()
                 mask.frame = lit.bounds
@@ -1125,6 +1248,7 @@ final class LockStageView: NSView {
     private func deactivate(_ row: LyricRow) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        row.words.first?.removeAnimation(forKey: "breathe")
         row.lit.forEach { $0.removeFromSuperlayer() }
         row.lit = []
         row.masks = []
@@ -1144,38 +1268,47 @@ final class LockStageView: NSView {
         let appear = CABasicAnimation(keyPath: "opacity")
         appear.fromValue = 0
         appear.toValue = 1
-        appear.duration = row.style == .punch ? 0.05 : 0.14
+        appear.duration = row.style == .punch ? 0.04 : 0.14
         lit.add(appear, forKey: "appear")
+        let unit = geo.k
         let pop = CAKeyframeAnimation(keyPath: "transform.scale")
         let lift = CAKeyframeAnimation(keyPath: "transform.translation.y")
         let flash = CAKeyframeAnimation(keyPath: "shadowRadius")
+        let glow = CAKeyframeAnimation(keyPath: "shadowOpacity")
         if row.style == .punch {
-            pop.values = [1.0, 1.42, 0.95, 1.04, 1.0]
-            pop.keyTimes = [0, 0.12, 0.4, 0.7, 1]
-            pop.duration = 0.45
-            lift.values = [0, 7, -1, 0]
+            // The word lands hard: big, a flash of light, a small bounce back.
+            pop.values = [1.0, 1.28, 0.97, 1.02, 1.0]
+            pop.keyTimes = [0, 0.12, 0.42, 0.72, 1]
+            pop.duration = 0.42
+            lift.values = [0, 5 * unit, -1, 0]
             lift.keyTimes = [0, 0.15, 0.5, 1]
-            lift.duration = 0.4
-            flash.values = [28, 9]
+            lift.duration = 0.38
+            flash.values = [26 * unit, 8 * unit]
             flash.duration = 0.5
+            glow.values = [0.95, 0.32]
+            glow.duration = 0.5
         } else {
-            pop.values = [1.0, 1.12, 1.0]
+            pop.values = [1.0, 1.08, 1.0]
             pop.keyTimes = [0, 0.35, 1]
-            pop.duration = 0.32
-            lift.values = [0, 3, 0]
+            pop.duration = 0.3
+            lift.values = [0, 2.5 * unit, 0]
             lift.keyTimes = [0, 0.35, 1]
-            lift.duration = 0.32
-            flash.values = [16, 9]
+            lift.duration = 0.3
+            flash.values = [16 * unit, 8 * unit]
             flash.duration = 0.4
+            glow.values = [0.6, 0.32]
+            glow.duration = 0.4
         }
         pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
         lit.add(pop, forKey: "pop")
         lit.add(lift, forKey: "lift")
         lit.add(flash, forKey: "flash")
+        lit.add(glow, forKey: "glow")
     }
 
     /// The line being sung, this frame.
     private func singing(_ row: LyricRow, at position: Double, onset: Bool) {
+        guard !row.isBreak, !row.onsets.isEmpty else { return }
         switch row.style {
         case .sweep:
             for (k, mask) in row.masks.enumerated() {
@@ -1213,33 +1346,12 @@ final class LockStageView: NSView {
         }
     }
 
-    /// No synced lyrics: the album (never what's next: no spoilers).
-    private func buildInfo() {
-        let key = "\(model.album)|\(Int(region.width))"
-        guard key != infoKey else { return }
-        infoKey = key
-        infoLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        guard !model.album.isEmpty else { return }
-        let font = NSFont.systemFont(ofSize: min(geo.cover * 0.045, 22), weight: .medium)
-        let height = lineHeight(font)
-        guard height + 6 <= region.height else { return }
-        let l = CATextLayer()
-        l.contentsScale = scale
-        l.truncationMode = .end
-        l.string = text(model.album, font, NSColor.white.withAlphaComponent(0.55))
-        l.frame = CGRect(x: 0, y: region.height - 6 - height, width: region.width, height: height)
-        l.shadowColor = NSColor.black.cgColor
-        l.shadowOpacity = 0.4
-        l.shadowRadius = 8
-        l.shadowOffset = .zero
-        infoLayer.addSublayer(l)
-    }
-
     // MARK: Frame
 
     @objc private func tick(_ link: CADisplayLink) {
         let t = CACurrentMediaTime()
         if started == 0 { started = t; lastMouseMove = t }
+        let g = geo
         let engine = model.engine
         engine.step(t, playing: model.isPlaying)
         let dt = 1.0 / 60
@@ -1249,35 +1361,38 @@ final class LockStageView: NSView {
         let position = model.position(at: now)
         drive += (engine.drive(for: model.genreMood, at: t) - drive) * (1 - exp(-dt / 2))
 
-        // The mouse (read, not received: the stage takes no events) and the keyboard.
+        // The mouse (read, not received: the stage takes no events) and the keyboard. Any of it
+        // clears the login area at once.
         let m = NSEvent.mouseLocation
         let point = CGPoint(x: m.x - screenFrame.minX, y: screenFrame.maxY - m.y)
-        if hypot(point.x - mouse.x, point.y - mouse.y) > 0.5 { lastMouseMove = t }
+        if t == started { mouse = point }  // where it was when locking isn't a move
+        if hypot(point.x - mouse.x, point.y - mouse.y) > 0.5 { lastMouseMove = t; mouseMoved = true }
         mouse = point
-        mouseActive += ((t - lastMouseMove < 2.5 ? 1 : 0) - mouseActive) * (1 - exp(-dt * 3))
         let sinceKey = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
-        let revealTarget: Double = sinceKey < 10 || point.y > geo.loginFadeStart ? 1 : 0
-        reveal += (revealTarget - reveal) * (1 - exp(-dt * (revealTarget > reveal ? 8 : 1.5)))
+        let touched = sinceKey < 10 || (mouseMoved && t - lastMouseMove < 3) || point.y > g.loginFadeStart
+        let revealTarget: Double = touched ? 1 : 0
+        reveal += (revealTarget - reveal) * (1 - exp(-dt * (revealTarget > reveal ? 9 : 1.2)))
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
+        // The clock, top right: the date small above the time.
         let clock = Self.clockFormatter.string(from: now)
         if clock != lastClock {
             lastClock = clock
-            let font = NSFont.systemFont(ofSize: min(geo.size.height * 0.07, 84), weight: .thin)
-            clockLayer.string = text(clock, font, NSColor.white.withAlphaComponent(0.9))
-            let o = geo.clockOrigin
-            clockLayer.frame = flip(CGRect(x: o.x, y: o.y, width: geo.size.width * 0.3, height: lineHeight(font)))
-            let dateFont = NSFont.systemFont(ofSize: min(geo.size.height * 0.019, 19), weight: .semibold)
-            dateLayer.string = text(Self.dateFormatter.string(from: now), dateFont, NSColor.white.withAlphaComponent(0.65))
-            dateLayer.frame = flip(CGRect(x: o.x + 3, y: o.y + lineHeight(font) - 6, width: geo.size.width * 0.3,
-                                          height: lineHeight(dateFont)))
+            let width = g.size.width * 0.4
+            dateLayer.string = text(Self.dateFormatter.string(from: now), font(g.dateSize, .semibold),
+                                    NSColor.white.withAlphaComponent(0.72))
+            dateLayer.frame = flip(CGRect(x: g.clockRight - width, y: g.top, width: width, height: LockLayout.lh(g.dateSize)))
+            clockLayer.string = text(clock, rounded(g.clockSize, .semibold), NSColor.white.withAlphaComponent(0.94))
+            clockLayer.frame = flip(CGRect(x: g.clockRight - width + 2, y: g.top + LockLayout.lh(g.dateSize) - 4 * g.k,
+                                           width: width, height: LockLayout.lh(g.clockSize)))
         }
 
-        // The cover: a little smaller when paused, breathing with the bass as much as the song hits.
-        restScale += ((model.isPlaying ? 1 : 0.95) - restScale) * 0.08
-        let breath = model.isPlaying ? (bass * 0.008 + bass * 0.022 * CGFloat(drive) + beat * 0.012 * CGFloat(drive)) : 0
+        // The cover: a little smaller when paused (like Apple Music); with songs that hit, it
+        // breathes very slightly with the bass.
+        restScale += ((model.isPlaying ? 1 : 0.92) - restScale) * 0.07
+        let breath = model.isPlaying ? (bass * 0.006 + beat * 0.008) * CGFloat(drive) : 0
         let coverScale = restScale + breath
         coverFrame.transform = CATransform3DMakeScale(coverScale, coverScale, 1)
 
@@ -1297,22 +1412,23 @@ final class LockStageView: NSView {
 
         if model.duration > 0 {
             var fill = track.bounds
-            fill.size.width = track.bounds.width * CGFloat(position / max(model.duration, 1))
+            fill.size.width = track.bounds.width * CGFloat(min(max(position / max(model.duration, 1), 0), 1))
             trackFill.frame = fill
             let times = MenuBarModel.format(position) + "|" + MenuBarModel.format(model.duration - position)
             if times != lastTimes {
                 lastTimes = times
-                let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-                let color = NSColor.white.withAlphaComponent(0.6)
-                elapsedLayer.string = text(MenuBarModel.format(position), font, color)
-                remainingLayer.string = text("-" + MenuBarModel.format(model.duration - position), font, color)
+                let f = NSFont.monospacedDigitSystemFont(ofSize: g.timeSize, weight: .semibold)
+                let color = NSColor.white.withAlphaComponent(0.55)
+                elapsedLayer.string = text(MenuBarModel.format(position), f, color)
+                remainingLayer.string = text("-" + MenuBarModel.format(model.duration - position), f, color)
             }
         }
         CATransaction.commit()
 
-        // The controls show while the mouse moves (and while paused).
-        let wantControls: CGFloat = (t - lastMouseMove < 4.5 || !model.isPlaying) ? 1 : 0
-        var alpha = controlsAlpha + (wantControls - controlsAlpha) * 0.12
+        // The controls: bright while the mouse moves (and while paused), quiet otherwise — never
+        // gone, so the picture stays whole.
+        let wantControls: CGFloat = (t - lastMouseMove < 4.5 || !model.isPlaying) ? 1 : 0.5
+        var alpha = controlsAlpha + (wantControls - controlsAlpha) * 0.1
         if abs(alpha - wantControls) < 0.01 { alpha = wantControls }
         if alpha != controlsAlpha {
             controlsAlpha = alpha
@@ -1324,9 +1440,10 @@ final class LockStageView: NSView {
 
     private func render(t: TimeInterval, engine: VisualizerEngine, coverScale: CGFloat) {
         guard let renderer else {
-            fallbackDim.opacity = Float(1 - engine.beat * 0.15 * drive)
+            fallbackDim.opacity = Float(1 - engine.beat * 0.1 * drive)
             return
         }
+        let g = geo
         let ps = renderer.renderScale
         let size = renderer.drawableSize
         let U = LockStageUniform.self
@@ -1336,43 +1453,38 @@ final class LockStageView: NSView {
         uniforms[U.energy] = Float(engine.energy)
         for i in 0..<4 { uniforms[U.bands + i] = Float(engine.bands[i]) }
         uniforms[U.beat] = Float(engine.beat)
-        uniforms[U.playing] = Float(min(max((restScale - 0.95) / 0.05, 0), 1))
+        uniforms[U.playing] = Float(min(max((restScale - 0.92) / 0.08, 0), 1))
         uniforms[U.mouse] = Float(mouse.x * ps)
         uniforms[U.mouse + 1] = Float(mouse.y * ps)
-        uniforms[U.mouseActive] = Float(mouseActive)
+        uniforms[U.mouseActive] = 0
         uniforms[U.pointScale] = Float(ps)
-        let side = geo.cover * coverScale
-        let center = geo.coverCenter
+        let side = g.coverRect.width * coverScale
+        let center = CGPoint(x: g.coverRect.midX, y: g.coverRect.midY)
         uniforms[U.cover] = Float((center.x - side / 2) * ps)
         uniforms[U.cover + 1] = Float((center.y - side / 2) * ps)
         uniforms[U.cover + 2] = Float(side * ps)
         uniforms[U.cover + 3] = Float(side * ps)
-        uniforms[U.coverRadius] = Float(side * 0.05 * ps)
+        uniforms[U.coverRadius] = Float(side * 0.03 * ps)
         uniforms[U.reveal] = Float(reveal)
         uniforms[U.phase] = Float(engine.phase.truncatingRemainder(dividingBy: 10_000))
         uniforms[U.drive] = Float(drive)
         uniforms[U.hasCover] = model.artwork?.backdrop == nil ? 0 : 1
-        uniforms[U.fadeStart] = Float(geo.loginFadeStart * ps)
-        uniforms[U.fadeEnd] = Float(geo.loginFadeEnd * ps)
+        uniforms[U.fadeStart] = Float(g.loginFadeStart * ps)
+        uniforms[U.fadeEnd] = Float(g.loginFadeEnd * ps)
+        uniforms[U.lyricsX] = g.split ? Float(g.lyricsRect.minX * ps) : 0
+        uniforms[U.idleAlpha] = Float(LockLayout.loginIdleAlpha)
         let palette = model.palette
         for i in 0..<5 {
-            var r: CGFloat = 0.5, g: CGFloat = 0.4, b: CGFloat = 1
-            palette[i % palette.count].usingColorSpace(.sRGB)?.getRed(&r, green: &g, blue: &b, alpha: nil)
+            var r: CGFloat = 0.5, gr: CGFloat = 0.4, b: CGFloat = 1
+            palette[i % palette.count].usingColorSpace(.sRGB)?.getRed(&r, green: &gr, blue: &b, alpha: nil)
             uniforms[U.palette + i * 4] = Float(r)
-            uniforms[U.palette + i * 4 + 1] = Float(g)
+            uniforms[U.palette + i * 4 + 1] = Float(gr)
             uniforms[U.palette + i * 4 + 2] = Float(b)
             uniforms[U.palette + i * 4 + 3] = 1
         }
-        // Rings only for songs that hit.
-        let ripples = drive > 0.45 ? Array(engine.ripples.suffix(4)) : []
         for i in 0..<4 {
-            if i < ripples.count {
-                uniforms[U.rippleAges + i] = Float((t - ripples[i].start) / VisualizerEngine.rippleLife)
-                uniforms[U.rippleStrengths + i] = Float(ripples[i].strength)
-            } else {
-                uniforms[U.rippleAges + i] = -1
-                uniforms[U.rippleStrengths + i] = 0
-            }
+            uniforms[U.rippleAges + i] = -1
+            uniforms[U.rippleStrengths + i] = 0
         }
         renderer.draw(uniforms: uniforms)
     }
@@ -1392,11 +1504,13 @@ private func tinted(_ image: NSImage?, _ color: NSColor) -> CGImage? {
 
 // MARK: - Controls (the only part that takes clicks)
 
-/// shuffle · ⏮ ⏯ ⏭ · repeat, favorite, and the devices to play on, in their own small window at
-/// the bottom of the column.
+/// The star at the end of the title row, shuffle · ⏮ ⏯ ⏭ · repeat spread across the cover's width
+/// (plain glyphs, no circles), and the devices to play on — in their own small window over the
+/// block under the cover. Placed from the same layout as the stage.
 final class LockControlsView: NSView {
     private let model: MenuBarModel
     private let send: (String) -> Void
+    private var geo: LockLayout
     private var buttons: [String: ActionButton] = [:]
     private var chips: [ActionButton] = []
     private var chipsKey = ""
@@ -1405,32 +1519,20 @@ final class LockControlsView: NSView {
 
     override var isFlipped: Bool { true }
 
-    init(size: CGSize, model: MenuBarModel, send: @escaping (String) -> Void) {
+    init(layout: LockLayout, model: MenuBarModel, send: @escaping (String) -> Void) {
         self.model = model
         self.send = send
-        super.init(frame: CGRect(origin: .zero, size: size))
-        var x: CGFloat = 10
-        let row: [(command: String, diameter: CGFloat)] = [("shuffle", 40), ("previous", 50), ("playpause", 64),
-                                                           ("next", 50), ("repeat", 40)]
-        for item in row {
-            let b = ActionButton { [weak self] in self?.click(item.command) }
-            b.frame = CGRect(x: x, y: (64 - item.diameter) / 2, width: item.diameter, height: item.diameter)
+        self.geo = layout
+        super.init(frame: CGRect(origin: .zero, size: layout.controlsRect.size))
+        for command in ["favorite", "shuffle", "previous", "playpause", "next", "repeat"] {
+            let b = ActionButton { [weak self] in self?.click(command) }
             b.imagePosition = .imageOnly
-            b.layer?.cornerRadius = item.diameter / 2
-            b.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+            b.imageScaling = .scaleNone
             addSubview(b)
-            buttons[item.command] = b
-            x += item.diameter + 16
+            buttons[command] = b
         }
-        let favorite = ActionButton { [weak self] in self?.click("favorite") }
-        favorite.frame = CGRect(x: max(x + 8, size.width - 10 - 40), y: 12, width: 40, height: 40)
-        favorite.imagePosition = .imageOnly
-        favorite.layer?.cornerRadius = 20
-        favorite.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        addSubview(favorite)
-        buttons["favorite"] = favorite
+        apply(layout)
         observer = model.observe { [weak self] in self?.reload() }
-        reload()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1438,6 +1540,27 @@ final class LockControlsView: NSView {
     func stop() {
         if let observer { model.stopObserving(observer) }
         observer = nil
+    }
+
+    /// Places everything for this layout (the window itself is moved by the controller).
+    func apply(_ layout: LockLayout) {
+        geo = layout
+        setFrameSize(layout.controlsRect.size)
+        let k = layout.k
+        let origin = layout.controlsRect.origin
+        let cover = layout.coverRect
+        let row = layout.transportY + 29 * k
+        func place(_ name: String, x: CGFloat, y: CGFloat, side: CGFloat) {
+            buttons[name]?.frame = CGRect(x: x - origin.x - side / 2, y: y - origin.y - side / 2, width: side, height: side)
+        }
+        place("playpause", x: cover.midX, y: row, side: 60 * k)
+        place("previous", x: cover.midX - cover.width * 0.22, y: row, side: 50 * k)
+        place("next", x: cover.midX + cover.width * 0.22, y: row, side: 50 * k)
+        place("shuffle", x: cover.minX + 10 * k, y: row, side: 38 * k)
+        place("repeat", x: cover.maxX - 10 * k, y: row, side: 38 * k)
+        place("favorite", x: cover.maxX - 11 * k, y: layout.titleY + LockLayout.lh(layout.titleSize) / 2, side: 36 * k)
+        chipsKey = ""
+        reload()
     }
 
     private func click(_ command: String) {
@@ -1448,51 +1571,64 @@ final class LockControlsView: NSView {
         send(command)
     }
 
-    private func style(_ b: ActionButton?, symbolName: String, size: CGFloat, filled: Bool = false, active: Bool = false) {
-        guard let b else { return }
-        b.image = symbol(symbolName, size: size, weight: .bold)
-        let accent = model.palette[0].blended(withFraction: 0.25, of: .white) ?? .white
-        b.contentTintColor = filled ? .black : active ? accent : NSColor.white.withAlphaComponent(0.85)
-        b.layer?.backgroundColor = (filled ? NSColor.white : NSColor.white.withAlphaComponent(active ? 0.2 : 0.1)).cgColor
-        b.layer?.borderWidth = filled ? 0 : 1
+    private func style(_ name: String, _ symbolName: String, size: CGFloat, color: NSColor) {
+        guard let b = buttons[name] else { return }
+        b.image = symbol(symbolName, size: size, weight: .semibold)
+        b.contentTintColor = color
         b.isEnabled = !model.title.isEmpty
     }
 
     private func reload() {
-        style(buttons["shuffle"], symbolName: "shuffle", size: 15, active: model.shuffle)
-        style(buttons["previous"], symbolName: "backward.fill", size: 19)
-        style(buttons["playpause"], symbolName: model.isPlaying ? "pause.fill" : "play.fill", size: 25, filled: true)
-        style(buttons["next"], symbolName: "forward.fill", size: 19)
-        style(buttons["repeat"], symbolName: model.repeatMode == "one" ? "repeat.1" : "repeat", size: 15,
-              active: model.repeatMode != "off")
-        style(buttons["favorite"], symbolName: model.isFavorite ? "star.fill" : "star", size: 16, active: model.isFavorite)
+        let k = geo.k
+        let accent = model.palette[0].blended(withFraction: 0.3, of: .white) ?? .white
+        let bright = NSColor.white.withAlphaComponent(0.95)
+        let dim = NSColor.white.withAlphaComponent(0.5)
+        style("shuffle", "shuffle", size: 16 * k, color: model.shuffle ? accent : dim)
+        style("previous", "backward.fill", size: 24 * k, color: bright)
+        style("playpause", model.isPlaying ? "pause.fill" : "play.fill", size: 32 * k, color: bright)
+        style("next", "forward.fill", size: 24 * k, color: bright)
+        style("repeat", model.repeatMode == "one" ? "repeat.1" : "repeat", size: 16 * k,
+              color: model.repeatMode != "off" ? accent : dim)
+        style("favorite", model.isFavorite ? "star.fill" : "star", size: 19 * k,
+              color: model.isFavorite ? accent : NSColor.white.withAlphaComponent(0.7))
 
         let key = model.devices.map { "\($0.id)|\($0.name)|\($0.isPlaying)" }.joined(separator: ",")
+            + "|\(geo.split)|\(Int(geo.coverRect.width))"
         guard key != chipsKey else { return }
         chipsKey = key
         chips.forEach { $0.removeFromSuperview() }
         chips = []
-        guard model.devices.count > 1 else { return }
-        var x: CGFloat = 10
+        guard geo.devices, model.devices.count > 1 else { return }
+        let font = NSFont.systemFont(ofSize: 12 * k, weight: .semibold)
+        let gap = 8 * k
+        var fitted: [(ActionButton, CGFloat)] = []
+        var total: CGFloat = 0
         for device in model.devices {
             let b = ActionButton { [weak self] in self?.click(device.transferCommand) }
-            let color: NSColor = device.isPlaying ? .black : .white
-            b.image = symbol(device.isPlaying ? "speaker.wave.2.fill" : device.systemImage, size: 12, weight: .semibold)
+            let color: NSColor = device.isPlaying ? .black : NSColor.white.withAlphaComponent(0.88)
+            b.image = symbol(device.isPlaying ? "speaker.wave.2.fill" : device.systemImage, size: 11 * k, weight: .semibold)
             b.imagePosition = .imageLeading
             b.contentTintColor = color
-            b.attributedTitle = NSAttributedString(string: " " + device.displayName, attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: color])
+            b.attributedTitle = NSAttributedString(string: " " + device.displayName,
+                                                   attributes: [.font: font, .foregroundColor: color])
             b.lineBreakMode = .byTruncatingTail
-            let width = min(b.intrinsicContentSize.width + 26, 190)
-            guard x + width <= bounds.width - 10 else { break }
-            b.frame = CGRect(x: x, y: 78, width: width, height: 30)
-            b.layer?.cornerRadius = 15
-            b.layer?.backgroundColor = (device.isPlaying ? NSColor.white : NSColor.white.withAlphaComponent(0.12)).cgColor
-            b.layer?.borderWidth = device.isPlaying ? 0 : 1
-            b.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+            b.layer?.cornerRadius = 15 * k
+            b.layer?.backgroundColor = (device.isPlaying ? NSColor.white.withAlphaComponent(0.95)
+                                                         : NSColor.white.withAlphaComponent(0.13)).cgColor
+            let width = min(b.intrinsicContentSize.width + 24 * k, 200 * k)
+            let next = total + (fitted.isEmpty ? 0 : gap) + width
+            guard next <= geo.coverRect.width else { break }
+            total = next
+            fitted.append((b, width))
+        }
+        let origin = geo.controlsRect.origin
+        var x = (geo.split ? geo.coverRect.minX : geo.coverRect.midX - total / 2) - origin.x
+        let y = geo.devicesY - origin.y
+        for (b, width) in fitted {
+            b.frame = CGRect(x: x, y: y, width: width, height: 30 * k)
             addSubview(b)
             chips.append(b)
-            x += width + 8
+            x += width + gap
         }
     }
 }
