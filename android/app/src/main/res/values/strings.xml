@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Sonalex</string>
+    <string name="widget_now">Now Playing</string>
+    <string name="widget_now_about">The current song and its controls.</string>
+    <string name="widget_moment">Song of the Moment</string>
+    <string name="widget_moment_about">The song you can\'t stop playing.</string>
+    <string name="widget_repeat">On Repeat</string>
+    <string name="widget_repeat_about">The songs you play the most these days.</string>
+    <string name="widget_artist">Artist of the Day</string>
+    <string name="widget_artist_about">A new artist from your music every day.</string>
 </resources>

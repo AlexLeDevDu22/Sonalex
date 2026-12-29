@@ -115,7 +115,8 @@ final class NowPlayingExport {
     /// `musique://playpause`, `play`, `pause`, `next`, `previous`, `open` (shows Now Playing),
     /// `transfer?device=<id>` / `transfer?device=this` / `transfer?kind=phone|mac` (where it plays),
     /// `volume?level=0…1` (volume of the device that plays), `shuffle`, `repeat` (next mode),
-    /// `seek?position=<s>`, `favorite` (toggles the current song), `jump?id=<queue entry>`.
+    /// `seek?position=<s>`, `favorite` (toggles the current song), `jump?id=<queue entry>`,
+    /// `home` (just shows the app), `artist?id=<id>&name=<name>` (widgets).
     static func handle(_ url: URL) {
         guard url.scheme == "sonalex" || url.scheme == "musique" else { return }
         let player = PlayerManager.shared
@@ -147,6 +148,9 @@ final class NowPlayingExport {
             if let position = params["position"].flatMap(Double.init) { player.seek(to: position) }
         case "favorite":
             if let track = player.current { FavoritesStore.shared.toggle(track) }
+        case "artist":
+            // sonalex://artist?id=<id>&name=<name> — an artist's online page (widget).
+            if let id = params["id"], !id.isEmpty { AppRouter.shared.open(.onlineArtist(id: id, name: params["name"] ?? "")) }
         case "jump":
             // sonalex://jump?id=<queue entry id> — a song of Up Next.
             if let id = params["id"].flatMap(UUID.init(uuidString:)) { player.jump(to: id) }
@@ -294,8 +298,8 @@ final class MenuBarController {
         } else if command == "window" {
             showWindow()
         } else if command.hasPrefix("sonalex://") || command.hasPrefix("musique://"), let url = URL(string: command) {
-            // A link from another app (Atoll…): "open" shows the app, the rest runs windowless.
-            if url.host == "open" { showWindow() }
+            // A link from another app (Atoll…) or a widget: these show the app, the rest runs windowless.
+            if ["open", "home", "artist"].contains(url.host ?? "") { showWindow() }
             NowPlayingExport.handle(url)
         } else if let url = URL(string: "sonalex://\(command)") {
             NowPlayingExport.handle(url)

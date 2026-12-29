@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+<ImageView android:id="@+id/w_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+<LinearLayout android:id="@+id/w_content" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="bottom" android:padding="16dp">
+<TextView android:id="@+id/w_plays" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/widget_flame_pill"
+    android:paddingLeft="9dp" android:paddingRight="9dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:includeFontPadding="false" android:maxLines="1"
+    android:textColor="#FFFFFFFF" android:textSize="10sp" android:textStyle="bold" android:textAllCaps="true" android:letterSpacing="0.04" /><TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:ellipsize="end" android:maxLines="2" android:includeFontPadding="false" android:fontFamily="sans-serif" android:textStyle="bold"
+    android:textColor="#FFFFFFFF" android:textSize="16sp" android:layout_marginTop="8dp" /><TextView android:id="@+id/w_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:ellipsize="end" android:maxLines="1" android:includeFontPadding="false" android:fontFamily="sans-serif-medium"
+    android:textColor="#B8FFFFFF" android:textSize="12.5sp" android:layout_marginTop="2dp" /><FrameLayout android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" /><ImageView android:id="@+id/w_play" android:layout_width="42dp" android:layout_height="42dp" android:padding="11dp"
+    android:src="@drawable/ic_widget_play" android:contentDescription="Play" android:background="@drawable/widget_solid" android:tint="#DD000000" />
+</LinearLayout>
+</FrameLayout>

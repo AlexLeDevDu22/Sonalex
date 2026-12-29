@@ -104,6 +104,7 @@ object SessionStore {
         MixStore.reset()
         Community.reset()
         ServerFeatures.reset()
+        com.alexgarin.sonalex.widgets.Widgets.reset()
         session = null
         currentToken = null
         setActive(null)

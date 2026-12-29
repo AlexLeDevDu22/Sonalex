@@ -175,6 +175,13 @@ def me_moment(body: PlayBody, a: Auth = Depends(auth)):
     social.set_moment(a.user_id, body.model_dump() if body.title else None)
 
 
+@router.get("/api/me/top")
+def me_top(a: Auth = Depends(auth)):
+    """The user's most played songs these days and their song of the moment (the apps' widgets):
+    {"days": 7 | 30, "songs": [{itemId, plays}], "moment": {itemId, plays} | null}."""
+    return social.top(a.user_id)
+
+
 class VisibleBody(BaseModel):
     visible: bool
 

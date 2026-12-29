@@ -203,7 +203,7 @@ final class MenuBarPlugin: NSObject, MenuBarBridge {
               let url = URL(string: link), url.scheme == "sonalex" || url.scheme == "musique" else { return }
         let command = url.host ?? ""
         handler?(link)
-        guard command != "open" else { return }
+        guard !["open", "home", "artist"].contains(command) else { return }  // these show the app
         // Brought forward just for this link: give the front back to where the user was.
         let previous = otherApp
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in

@@ -96,6 +96,17 @@ final class MomentFavorite {
 
     func isMoment(_ item: Item) -> Bool { current?.id == item.id }
 
+    /// The songs listened to the most on this device over the last 7 days (widgets, without the
+    /// server's history).
+    func top(limit: Int) -> [(item: Item, plays: Int)] {
+        let since = Date().addingTimeInterval(-7 * 86400)
+        return listens.values
+            .map { l in (item: l.item, plays: l.dates.filter { $0 > since }.count) }
+            .filter { $0.plays > 0 }
+            .sorted { $0.plays > $1.plays }
+            .prefix(limit).map { $0 }
+    }
+
     private static func addedRecently(_ item: Item, now: Date) -> Bool {
         guard let raw = item.dateCreated else { return false }
         let f = DateFormatter()

@@ -51,6 +51,25 @@
             </intent-filter>
         </service>
 
+        <!-- Home Screen widgets, and their buttons. -->
+        <receiver android:name=".widgets.NowPlayingWidget" android:exported="false" android:label="@string/widget_now">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now" />
+        </receiver>
+        <receiver android:name=".widgets.MomentWidget" android:exported="false" android:label="@string/widget_moment">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_moment" />
+        </receiver>
+        <receiver android:name=".widgets.OnRepeatWidget" android:exported="false" android:label="@string/widget_repeat">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_repeat" />
+        </receiver>
+        <receiver android:name=".widgets.ArtistWidget" android:exported="false" android:label="@string/widget_artist">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_artist" />
+        </receiver>
+        <receiver android:name=".widgets.WidgetButtons" android:exported="false" />
+
         <!-- Android Auto: Sonalex is a media app (browse + play). -->
         <meta-data
             android:name="com.google.android.gms.car.application"

@@ -16,7 +16,10 @@ targets:
     sources:
       - Sonalex
       - Shared
+      - WidgetShared
     dependencies:
+      # Home Screen, Lock Screen and Mac desktop widgets.
+      - target: SonalexWidgets
       # Mac only: the menu bar icon (AppKit plug-in, loaded at launch from Contents/PlugIns).
       - target: SonalexMenuBar
         platformFilter: macOS
@@ -98,11 +101,40 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+        # The App Group shared with the widgets (iPhone, and the Mac's Debug builds).
+        CODE_SIGN_ENTITLEMENTS: Sonalex/Sonalex-app.entitlements
       configs:
         # The Mac App Store requires the App Sandbox. Only for Release (archives): debug builds stay
         # unsandboxed, so the Now Playing export (docs/now-playing-mac.md) keeps its usual folder.
         Release:
           CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Sonalex/Sonalex-mac.entitlements
+
+  # Widgets: they only read what the app leaves in the App Group (WidgetShared).
+  SonalexWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - SonalexWidgets
+      - WidgetShared
+    info:
+      path: SonalexWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Sonalex
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alexgarin.sonalex.widgets
+        TARGETED_DEVICE_FAMILY: "1,2,6"
+        SUPPORTS_MACCATALYST: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: SonalexWidgets/SonalexWidgets.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: SonalexWidgets/SonalexWidgets-mac.entitlements
+        SKIP_INSTALL: YES
+        ENABLE_PREVIEWS: YES
 
   # Menu bar icon of the Mac app (Mac Catalyst can't reach NSStatusBar itself).
   SonalexMenuBar:

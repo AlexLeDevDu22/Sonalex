@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent">
+<ImageView android:id="@+id/w_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+<LinearLayout android:id="@+id/w_content" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="bottom" android:padding="14dp">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Artist of the day" android:textAllCaps="true" android:letterSpacing="0.06" android:textColor="#BDA8FF" android:textSize="9.5sp" android:textStyle="bold" android:layout_marginBottom="3dp" /><TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:ellipsize="end" android:maxLines="2" android:includeFontPadding="false" android:fontFamily="sans-serif" android:textStyle="bold"
+    android:textColor="#FFFFFFFF" android:textSize="19sp" />
+</LinearLayout>
+</FrameLayout>

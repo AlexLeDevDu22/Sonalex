@@ -81,6 +81,7 @@ final class SessionStore {
         MixStore.shared.reset()
         Community.shared.reset()
         ServerFeatures.shared.reset()
+        WidgetPublisher.shared.reset()
         session = nil
         activeServer = nil
         UserDefaults.standard.removeObject(forKey: Self.key)

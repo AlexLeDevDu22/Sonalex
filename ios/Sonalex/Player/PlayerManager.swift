@@ -1756,6 +1756,7 @@ final class PlayerManager {
         case .one: .one
         }
         c.likeCommand.isActive = current.map { FavoritesStore.shared.isFavorite($0) } ?? false
+        WidgetPublisher.shared.refresh()
     }
 
     private func updateNowPlayingInfo() {
@@ -1807,6 +1808,7 @@ final class PlayerManager {
         #endif
         NowPlayingExport.shared.publish(track: current, isPlaying: isPlaying,
                                         elapsed: currentTime, duration: duration)
+        WidgetPublisher.shared.refresh()
     }
 
     private func updateNowPlayingPlayback() {

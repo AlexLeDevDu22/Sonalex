@@ -31,4 +31,10 @@ public enum MacPlayerSettings {
     public static var lockScreenEnabled: Bool {
         UserDefaults.standard.object(forKey: lockScreenKey) as? Bool ?? true
     }
+
+    /// The lock screen player keeps the display on (its own button, off by default).
+    public static var lockScreenStaysOn: Bool {
+        get { UserDefaults.standard.bool(forKey: "mac.lockScreenStaysOn") }
+        set { UserDefaults.standard.set(newValue, forKey: "mac.lockScreenStaysOn") }
+    }
 }

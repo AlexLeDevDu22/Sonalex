@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import IOKit.pwr_mgt
 import Metal
 import QuartzCore
 
@@ -83,6 +84,8 @@ final class LockScreenPlayer {
     private var controls: LockScreenWindow?
     private var stageView: LockStageView?
     private var controlsView: LockControlsView?
+    private var awake: LockScreenWindow?
+    private let screenKeeper = ScreenKeeper()
     private var locked = false
     private var asleep = false
 
@@ -115,6 +118,12 @@ final class LockScreenPlayer {
     private func setAsleep(_ value: Bool) {
         asleep = value
         stageView?.paused = value
+        updateKeeper()
+    }
+
+    /// Holds the screen on while the player is on the lock screen, if the button says so.
+    private func updateKeeper() {
+        screenKeeper.active = stage != nil && !asleep && MacPlayerSettings.lockScreenStaysOn
     }
 
     private func didLock() {
@@ -155,14 +164,26 @@ final class LockScreenPlayer {
         let controlsView = LockControlsView(layout: layout, model: model, send: send)
         controls.contentView = controlsView
         stageView.controlsWindow = controls
-        stageView.onLayout = { [weak controls, weak controlsView] layout in
+        stageView.onLayout = { [weak controls, weak controlsView, weak stageView] layout in
+            stageView?.awakeWindow?.setFrame(LockScreenPlayer.windowFrame(layout.awakeRect, on: screen), display: true)
             controls?.setFrame(LockScreenPlayer.windowFrame(layout.controlsRect, on: screen), display: true)
             controlsView?.apply(layout)
         }
 
+        // Top right: keep the screen on.
+        let awake = LockScreenWindow(frame: Self.windowFrame(layout.awakeRect, on: screen), interactive: true)
+        awake.contentView = LockAwakeView(layout: layout) { [weak self] in
+            guard let self else { return }
+            MacPlayerSettings.lockScreenStaysOn.toggle()
+            self.send("diag:lockScreen stays on: \(MacPlayerSettings.lockScreenStaysOn)")
+            self.updateKeeper()
+        }
+        stageView.awakeWindow = awake
+
         stage.alphaValue = 0
         controls.alphaValue = 0
-        for window in [stage, controls] {
+        awake.alphaValue = 0
+        for window in [stage, controls, awake] {
             space.adopt(window)
             window.orderFrontRegardless()
         }
@@ -171,6 +192,9 @@ final class LockScreenPlayer {
         self.controls = controls
         self.stageView = stageView
         self.controlsView = controlsView
+        self.awake = awake
+        screenKeeper.isPlaying = { [weak self] in self?.model.isPlaying ?? false }
+        updateKeeper()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.8
             stage.animator().alphaValue = 1
@@ -178,13 +202,15 @@ final class LockScreenPlayer {
     }
 
     private func hide() {
-        let windows = [stage, controls].compactMap { $0 }
+        let windows = [stage, controls, awake].compactMap { $0 }
         stageView?.stop()
         controlsView?.stop()
         stage = nil
         controls = nil
         stageView = nil
         controlsView = nil
+        awake = nil
+        updateKeeper()
         guard !windows.isEmpty else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25
@@ -192,6 +218,60 @@ final class LockScreenPlayer {
         } completionHandler: {
             DispatchQueue.main.async { windows.forEach { $0.orderOut(nil) } }
         }
+    }
+}
+
+/// Keeps the display on while it's active: a locked Mac turns it off after a few seconds. Lets go when
+/// the music has been paused for 5 minutes. Closing the lid or the sleep key still work.
+@MainActor
+private final class ScreenKeeper {
+    var isPlaying: () -> Bool = { false }
+    var active = false {
+        didSet {
+            guard active != oldValue else { return }
+            if active { start() } else { stop() }
+        }
+    }
+
+    private var timer: Timer?
+    private var assertion = IOPMAssertionID(0)
+    private var activity = IOPMAssertionID(0)
+    private var holding = false
+    private var lastPlaying = Date()
+
+    private func start() {
+        lastPlaying = Date()
+        pulse()
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pulse() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+        release()
+    }
+
+    private func pulse() {
+        if isPlaying() { lastPlaying = Date() }
+        guard Date().timeIntervalSince(lastPlaying) < 300 else { return release() }
+        let name = "Sonalex lock screen player" as CFString
+        if !holding {
+            holding = IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
+                                                  IOPMAssertionLevel(kIOPMAssertionLevelOn), name, &assertion) == kIOReturnSuccess
+        }
+        // The lock screen has its own, much shorter delay: as if someone was there, again and again.
+        IOPMAssertionDeclareUserActivity(name, kIOPMUserActiveLocal, &activity)
+    }
+
+    private func release() {
+        if holding { IOPMAssertionRelease(assertion) }
+        holding = false
+        if activity != 0 { IOPMAssertionRelease(activity) }
+        activity = 0
     }
 }
 
@@ -242,25 +322,24 @@ struct LoginSpot: Equatable {
     static let avatarRadius: CGFloat = 24
     /// The password field (160 × 29, fully rounded). The user's name is there until a key is pressed.
     let field: CGRect
-    /// The "?" at the end of the field, and the line under it ("Touch ID or Enter Password").
-    let help: CGPoint
-    static let helpRadius: CGFloat = 11.2
+    /// The line under the field ("Touch ID or Enter Password"). The "?" beside the field stays covered.
     let hint: CGRect
+    /// The photos put everything this much too low: set by eye on the real lock screen.
+    private static let lift: CGFloat = 4
 
     init(size: CGSize) {
         let defaults = UserDefaults.standard
         let x = size.width / 2 + CGFloat(defaults.double(forKey: "lockScreenLoginX"))
-        let bottom = size.height - CGFloat(defaults.double(forKey: "lockScreenLoginY"))
+        let bottom = size.height - Self.lift - CGFloat(defaults.double(forKey: "lockScreenLoginY"))
         avatar = CGPoint(x: x, y: bottom - 140.3)
         field = CGRect(x: x - 80, y: bottom - 90.4 - 14.5, width: 160, height: 29)
-        help = CGPoint(x: x + 99.9, y: bottom - 89.9)
         hint = CGRect(x: x - 84, y: bottom - 60.5 - 9, width: 168, height: 18)
     }
 
     /// Nothing of ours goes in there.
     var top: CGFloat { avatar.y - Self.avatarRadius - 20 }
     var left: CGFloat { hint.minX }
-    var right: CGFloat { help.x + Self.helpRadius + 20 }
+    var right: CGFloat { field.maxX + 32 }
     /// The mouse in there opens the password field's hole.
     var zone: CGRect { CGRect(x: avatar.x - 150, y: top, width: 300, height: hint.maxY + 24 - top) }
 }
@@ -361,6 +440,13 @@ struct LockLayout: Equatable {
     /// The device chips (30k tall).
     var devicesY: CGFloat { transportY + 72 * k }
     var infoBottom: CGFloat { devices ? devicesY + 30 * k : transportY + 58 * k }
+
+    /// The "Keep Screen On" button, top right, above everything (its own clickable window).
+    var awakeRect: CGRect {
+        let width = 190 * k, height = 30 * k
+        let top = max(size.height * 0.07, 40)
+        return CGRect(x: clockRight - width, y: max(top - height - 8 * k, 6), width: width, height: height)
+    }
 
     /// The clickable window: from the title row (the star) to the end of the block.
     var controlsRect: CGRect {
@@ -762,6 +848,7 @@ final class LockStageView: NSView {
     private let screenFrame: CGRect
     private let report: (String) -> Void
     weak var controlsWindow: NSWindow?
+    weak var awakeWindow: NSWindow?
     /// The layout changed (lyrics arrived, another device plays…): the controls follow.
     var onLayout: ((LockLayout) -> Void)?
     private let root = CALayer()
@@ -1116,8 +1203,6 @@ final class LockStageView: NSView {
             holes.addRect(bounds)
             holes.addEllipse(in: avatar.insetBy(dx: 1, dy: 1))
             holes.addRoundedRect(in: field, cornerWidth: field.height / 2, cornerHeight: field.height / 2)
-            let help = LoginSpot.helpRadius
-            holes.addEllipse(in: flip(CGRect(x: login.help.x - help, y: login.help.y - help, width: 2 * help, height: 2 * help)))
             fallbackHoles.path = holes
         }
         CATransaction.commit()
@@ -1515,7 +1600,7 @@ final class LockStageView: NSView {
         // The cover: a little smaller when paused (like Apple Music); with songs that hit, it
         // breathes very slightly with the bass.
         restScale += ((model.isPlaying ? 1 : 0.92) - restScale) * 0.07
-        let breath = model.isPlaying ? (bass * 0.006 + beat * 0.008) * CGFloat(drive) : 0
+        let breath = model.isPlaying ? (bass * 0.010 + beat * 0.010) * CGFloat(0.3 + 0.7 * drive) : 0
         let coverScale = restScale + breath
         coverFrame.transform = CATransform3DMakeScale(coverScale, coverScale, 1)
 
@@ -1556,6 +1641,7 @@ final class LockStageView: NSView {
         if alpha != controlsAlpha {
             controlsAlpha = alpha
             controlsWindow?.alphaValue = alpha
+            awakeWindow?.alphaValue = alpha
         }
 
         render(t: t, engine: engine, coverScale: coverScale)
@@ -1575,6 +1661,11 @@ final class LockStageView: NSView {
         uniforms[U.time] = Float(t.truncatingRemainder(dividingBy: 3600))
         uniforms[U.energy] = Float(engine.energy)
         for i in 0..<4 { uniforms[U.bands + i] = Float(engine.bands[i]) }
+        // Softer than the bars of the menu bar: light swells and falls back, it doesn't flicker.
+        for (i, v) in engine.spectrum.enumerated() where U.spectrum + i < uniforms.count {
+            let old = uniforms[U.spectrum + i]
+            uniforms[U.spectrum + i] = old + (Float(v) - old) * (Float(v) > old ? 0.22 : 0.07)
+        }
         uniforms[U.beat] = Float(engine.beat)
         uniforms[U.playing] = Float(min(max((restScale - 0.92) / 0.08, 0), 1))
         uniforms[U.mouse] = Float(mouse.x * ps)
@@ -1597,7 +1688,6 @@ final class LockStageView: NSView {
         let holes: [(Int, [CGFloat])] = [
             (U.avatar, [login.avatar.x, login.avatar.y, LoginSpot.avatarRadius - 0.6]),
             (U.field, [login.field.midX, login.field.midY, login.field.width / 2 + 0.2, login.field.height / 2 + 0.1]),
-            (U.help, [login.help.x, login.help.y, LoginSpot.helpRadius]),
             (U.hint, [login.hint.midX, login.hint.midY, login.hint.width / 2, login.hint.height / 2]),
         ]
         for (index, values) in holes {
@@ -1634,6 +1724,46 @@ private func tinted(_ image: NSImage?, _ color: NSColor) -> CGImage? {
 }
 
 // MARK: - Controls (the only part that takes clicks)
+
+/// "Keep Screen On", top right: white once it's on. Remembered from one lock to the next.
+private final class LockAwakeView: NSView {
+    private let geo: LockLayout
+    private let toggle: () -> Void
+    private var button: ActionButton?
+
+    override var isFlipped: Bool { true }
+
+    init(layout: LockLayout, toggle: @escaping () -> Void) {
+        geo = layout
+        self.toggle = toggle
+        super.init(frame: CGRect(origin: .zero, size: layout.awakeRect.size))
+        let b = ActionButton { [weak self] in
+            self?.toggle()
+            self?.reload()
+        }
+        b.imagePosition = .imageLeading
+        addSubview(b)
+        button = b
+        reload()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func reload() {
+        guard let b = button else { return }
+        let k = geo.k
+        let on = MacPlayerSettings.lockScreenStaysOn
+        let color: NSColor = on ? .black : NSColor.white.withAlphaComponent(0.88)
+        b.image = symbol(on ? "sun.max.fill" : "sun.max", size: 11 * k, weight: .semibold)
+        b.contentTintColor = color
+        b.attributedTitle = NSAttributedString(string: on ? " Screen Stays On" : " Keep Screen On", attributes: [
+            .font: NSFont.systemFont(ofSize: 12 * k, weight: .semibold), .foregroundColor: color])
+        b.layer?.cornerRadius = 15 * k
+        b.layer?.backgroundColor = NSColor.white.withAlphaComponent(on ? 0.95 : 0.13).cgColor
+        let width = min(b.intrinsicContentSize.width + 24 * k, bounds.width)
+        b.frame = CGRect(x: bounds.width - width, y: 0, width: width, height: 30 * k)
+    }
+}
 
 /// The star at the end of the title row, shuffle · ⏮ ⏯ ⏭ · repeat spread across the cover's width
 /// (plain glyphs, no circles), and the devices to play on — in their own small window over the

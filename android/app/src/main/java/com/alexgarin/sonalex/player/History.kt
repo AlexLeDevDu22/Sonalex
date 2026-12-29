@@ -249,6 +249,14 @@ object MomentFavorite {
 
     fun isMoment(item: Item): Boolean = current?.id == item.id
 
+    /** The songs listened to the most on this device over the last 7 days (widgets, without the server's history). */
+    fun top(limit: Int): List<Pair<Item, Int>> {
+        load()
+        val since = System.currentTimeMillis() - 7L * 86_400_000
+        return listens.values.map { l -> l.item to l.dates.count { it > since } }
+            .filter { it.second > 0 }.sortedByDescending { it.second }.take(limit)
+    }
+
     private fun addedRecently(item: Item, now: Long): Boolean {
         val raw = item.dateCreated ?: return false
         val date = runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(raw.take(10))?.time }.getOrNull() ?: return false

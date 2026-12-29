@@ -21,6 +21,7 @@ import com.alexgarin.sonalex.player.MomentFavorite
 import com.alexgarin.sonalex.player.OfflineCovers
 import com.alexgarin.sonalex.player.OfflineStore
 import com.alexgarin.sonalex.player.PlayerManager
+import com.alexgarin.sonalex.widgets.Widgets
 import kotlinx.coroutines.launch
 
 class SonalexApp : Application(), ImageLoaderFactory {
@@ -40,6 +41,7 @@ class SonalexApp : Application(), ImageLoaderFactory {
                 App.scope.launch { Community.refreshRequests() }
                 Community.startPresence()
                 ConnectManager.checkConnection()
+                Widgets.refreshHome(force = true)
             }
 
             override fun onStop(owner: LifecycleOwner) {

@@ -33,8 +33,10 @@ import com.alexgarin.sonalex.player.PlaybackService
 import com.alexgarin.sonalex.player.PlayerManager
 import com.alexgarin.sonalex.ui.AppRouter
 import com.alexgarin.sonalex.ui.MainScaffold
+import com.alexgarin.sonalex.ui.Route
 import com.alexgarin.sonalex.ui.SonalexTheme
 import com.alexgarin.sonalex.ui.screens.LoginScreen
+import com.alexgarin.sonalex.widgets.Widgets
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -62,6 +64,10 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent?) {
         intent ?: return
         if (intent.action == "com.alexgarin.sonalex.NOW_PLAYING" && PlayerManager.current != null) PlayerManager.showNowPlaying = true
+        if (intent.action == Widgets.OPEN_ARTIST) {
+            val id = intent.getStringExtra("id")
+            if (!id.isNullOrEmpty()) AppRouter.open(Route.OnlineArtist(id, intent.getStringExtra("name") ?: ""))
+        }
         val data = intent.data
         if (data != null && data.scheme == "sonalex" && data.host == "spotify-callback") SpotifyConnect.handleCallback(data)
     }
@@ -103,6 +109,7 @@ class MainActivity : ComponentActivity() {
             Connectivity.start()
             SocialReporter.start()
             ServerFeatures.refresh()
+            Widgets.refreshHome(force = true)
             // The playlists: shown at once from the cache everywhere, refreshed (and the server's
             // "last used" dates for sorting) in the background.
             launch { PlaylistStore.refresh(force = true) }

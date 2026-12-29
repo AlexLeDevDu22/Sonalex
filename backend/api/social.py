@@ -118,6 +118,32 @@ def stats(user_id: str, days: int = 30) -> dict:
     }
 
 
+def top(user_id: str, limit: int = 10) -> dict:
+    """What the user plays the most these days, on any device (widgets): the last 7 days, or 30
+    when the week has too little. Only real listens (30 s or half the song) of library songs."""
+    now = time.time()
+    with _db() as con:
+        rows = con.execute(
+            "SELECT * FROM plays WHERE user_id = ? AND at >= ? AND item_id IS NOT NULL AND item_id != '' "
+            "AND (listened >= 30 OR (duration > 0 AND listened >= duration * 0.5)) ORDER BY at DESC",
+            (user_id, now - 30 * 86400)).fetchall()
+    for days in (7, 30):
+        songs: Counter = Counter()
+        latest = {}
+        for r in rows:
+            if r["at"] >= now - days * 86400:
+                key = (r["title"], r["artist"])
+                songs[key] += 1
+                latest.setdefault(key, r)
+        if len(songs) >= 5 or days == 30:
+            break
+    m = moment(user_id)
+    week = sum(1 for r in rows if m and r["at"] >= now - 7 * 86400
+               and (r["title"], r["artist"]) == (m.get("title"), m.get("artist")))
+    return {"days": days, "songs": [{"itemId": latest[k]["item_id"], "plays": n} for k, n in songs.most_common(limit)],
+            "moment": {"itemId": m["itemId"], "plays": week} if m and m.get("itemId") else None}
+
+
 def last_played(user_id: str) -> float | None:
     with _db() as con:
         row = con.execute("SELECT MAX(at) FROM plays WHERE user_id = ?", (user_id,)).fetchone()

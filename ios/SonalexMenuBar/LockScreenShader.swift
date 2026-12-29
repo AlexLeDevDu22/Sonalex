@@ -5,14 +5,16 @@ import Foundation
 // Quiet and rich, like Apple Music's full-screen player — one full-screen pass:
 //   1. a deep base in the cover's own average color;
 //   2. the cover itself, enormous and dissolved into fields of color, slowly drifting and turning;
-//   3. four large soft pools of light in the cover's colors, wandering (they swell a little with
-//      the bass, only as much as the song hits);
+//   3. four large soft pools of light in the cover's colors, wandering, each one breathing with its
+//      own part of the sound (bass, low mids, mids, treble);
 //   4. a dark veil for the text (a bit more under the lyrics), the cover lighting the backdrop
 //      under it, a quiet pool of light behind the login, a vignette, a hint of the beat, grain
-//      (no banding in the gradients).
+//      (no banding in the gradients);
+//   5. a soft glow rising from the bottom edge with the spectrum: bass in the middle, treble on the
+//      sides. Everything follows the sound, more or less strongly with the song's drive.
 // It covers the whole screen but for holes in the exact shape of macOS's login: the profile picture
-// (always), the password field, its "?" and the line under it (as soon as a key is pressed or the
-// mouse comes near). The cover, the text and the lyrics are Core Animation layers on top.
+// (always), the password field and the line under it (as soon as a key is pressed or the mouse
+// comes near). The cover, the text and the lyrics are Core Animation layers on top.
 //
 // Uniforms: a flat float array (no struct layout to keep in sync between Swift and Metal):
 //   0,1 drawable size (px) · 2 time (s) · 3 energy · 4…7 bands (bass…treble) · 8 beat (decays)
@@ -20,17 +22,17 @@ import Foundation
 //   14…17 cover rect (px: x, y, w, h, top-left) · 18 cover corner radius (px) · 19 login reveal
 //   20 flow phase · 21 drive (0 calm … 1 energetic) · 22 has cover (0/1) · 23 unused · 24…43 palette (5 × rgba) · 44…47 ripple ages (unused) · 48…51 ripple
 //   strengths (unused) · 53 lyrics column x (px, 0 = none) · login holes (px): 56…58 picture
-//   (center, radius) · 59…62 field (center, half size) · 63…65 "?" (center, radius) · 66…69 the
-//   line under the field (center, half size)
+//   (center, radius) · 59…62 field (center, half size) · 63…65 unused · 66…69 the
+//   line under the field (center, half size) · 72…119 spectrum, eased (48 bars, bass to treble)
 // Texture 0: the blurred cover.
 
 enum LockStageUniform {
-    static let count = 72
+    static let count = 120
     static let resolution = 0, time = 2, energy = 3, bands = 4, beat = 8, playing = 9, mouse = 10
     static let mouseActive = 12, pointScale = 13, cover = 14, coverRadius = 18, reveal = 19, phase = 20
     static let drive = 21, hasCover = 22, palette = 24, rippleAges = 44
     static let rippleStrengths = 48, lyricsX = 53
-    static let avatar = 56, field = 59, help = 63, hint = 66
+    static let avatar = 56, field = 59, hint = 66, spectrum = 72
 }
 
 let lockStageShaderSource = """
@@ -94,6 +96,12 @@ float3 paletteAt(constant float *u, float t) {
     return mix(colorAt(u, i), colorAt(u, i + 1), f);
 }
 
+float spectrumAt(constant float *u, float x) {
+    float p = clamp(x, 0.0, 1.0) * 46.99;
+    int i = int(floor(p));
+    return mix(u[72 + i], u[73 + i], fract(p));
+}
+
 float sdRoundRect(float2 p, float2 halfSize, float r) {
     float2 q = abs(p) - halfSize + r;
     return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -122,7 +130,9 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float drive = u[21];
     float hasCover = u[22];
     float lyricsX = u[53];
-    float flow = phase * 0.04;
+    float flow = phase * 0.06;
+    // How much the light follows the sound: never nothing, all of it for songs that hit.
+    float react = 0.45 + 0.55 * drive;
 
     // 1. A deep base: the cover's average color, darkened.
     float3 avg = (artAt(art, smp, u, float2(0.25, 0.25), hasCover) + artAt(art, smp, u, float2(0.75, 0.25), hasCover)
@@ -131,7 +141,7 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float3 col = avg * 0.22;
 
     // 2. The cover, enormous and dissolved into color fields, drifting and turning slowly.
-    float big = max(res.x, res.y) * 1.35 * (1.0 - bass * 0.03 * drive);
+    float big = max(res.x, res.y) * 1.35 * (1.0 - bass * 0.05 * react);
     float2 center = res * float2(0.45 + 0.04 * sin(flow * 0.7), 0.42 + 0.04 * cos(flow * 0.5));
     float2 q = rotate2(frag - center, 0.35 + 0.10 * sin(flow * 0.35)) / big;
     float2 warp = float2(fbm(q * 3.0 + flow * 0.5), fbm(q * 3.0 - flow * 0.4 + 5.2)) - 0.5;
@@ -146,8 +156,9 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     for (int i = 0; i < 4; i++) {
         float fi = float(i);
         float2 p = spots[i] + 0.06 * float2(sin(flow * (0.6 + fi * 0.13) + fi * 1.7), cos(flow * (0.5 + fi * 0.11) + fi * 2.3));
-        float radius = radii[i] * res.y * (1.0 + bass * 0.06 * drive);
-        float a = clamp(1.0 - length(frag - p * res) / radius, 0.0, 1.0) * 0.46;
+        float level = u[4 + i] * react;
+        float radius = radii[i] * res.y * (0.94 + level * 0.30);
+        float a = clamp(1.0 - length(frag - p * res) / radius, 0.0, 1.0) * (0.34 + level * 0.42);
         col = 1.0 - (1.0 - col) * (1.0 - colorAt(u, i) * a);
     }
 
@@ -162,7 +173,7 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     // The cover lights the backdrop under it.
     float2 under = float2(cover.x + cover.z * 0.5, cover.y + cover.w * 0.62);
     float glow = clamp(1.0 - (length(frag - under) - cover.z * 0.2) / (cover.z * 0.85), 0.0, 1.0);
-    float3 lift = colorAt(u, 0) * glow * 0.22 * (1.0 + bass * 0.4 * drive);
+    float3 lift = colorAt(u, 0) * glow * (0.18 + (bass * 0.24 + beat * 0.08) * react);
     col = 1.0 - (1.0 - col) * (1.0 - lift);
 
     // A quiet pool of light behind the login.
@@ -171,22 +182,32 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float halo = smoothstep(0.0, 1.0, 1.0 - length(toLogin) / (150.0 * ps)) * 0.16;
     col = 1.0 - (1.0 - col) * (1.0 - colorAt(u, 0) * halo);
 
+    // The sound itself: a soft glow rising from the bottom edge, bass in the middle.
+    float across = abs(frag.x / res.x - 0.5) * 2.0;
+    float level = 0.0;
+    for (int j = -3; j <= 3; j++) {
+        level += spectrumAt(u, across * 0.85 + float(j) * 0.03) * (1.0 - abs(float(j)) * 0.25) * 0.25;
+    }
+    level *= react * (0.88 + 0.12 * sin(across * 5.0 - phase * 0.5));
+    float rise = (res.y - frag.y) / (res.y * (0.07 + 0.36 * level));
+    float curtain = exp(-rise * 1.7) * min(0.05 + 0.62 * level, 0.5);
+    col = 1.0 - (1.0 - col) * (1.0 - paletteAt(u, frag.x / res.x * 0.55 + flow * 0.12) * curtain);
+
     // Vignette, a hint of the beat, grain.
     float vd = length(frag - res * 0.5);
     float reach = max(res.x, res.y) * 0.8;
     col *= 1.0 - clamp((vd - res.y * 0.3) / max(reach - res.y * 0.3, 1.0), 0.0, 1.0) * 0.45;
-    col *= 1.0 + beat * 0.05 * drive + energy * 0.04;
+    col *= 1.0 + (beat * 0.08 + energy * 0.12) * react;
     col += (hash21(frag + fract(t * 7.0) * 100.0) - 0.5) * (1.5 / 255.0);
 
     // The login shows through, in its own shape.
     float picture = clamp(0.5 - (length(frag - avatar) - u[58]), 0.0, 1.0);
     float2 fieldHalf = float2(u[61], u[62]);
     float fieldHole = clamp(0.5 - sdRoundRect(frag - float2(u[59], u[60]), fieldHalf, fieldHalf.y), 0.0, 1.0);
-    float help = clamp(0.5 - (length(frag - float2(u[63], u[64])) - u[65]), 0.0, 1.0);
     float2 hintHalf = float2(u[68], u[69]);
     float hintD = sdRoundRect(frag - float2(u[66], u[67]), hintHalf, hintHalf.y);
     float hint = (1.0 - smoothstep(-4.0 * ps, 4.0 * ps, hintD)) * 0.65;
-    float hole = max(picture, max(max(fieldHole, help), hint) * reveal);
+    float hole = max(picture, max(fieldHole, hint) * reveal);
     float alpha = 1.0 - hole;
     return float4(clamp(col, float3(0.0), float3(1.0)) * alpha, alpha);
 }

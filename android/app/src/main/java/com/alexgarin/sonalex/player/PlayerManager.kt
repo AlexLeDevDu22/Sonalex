@@ -28,6 +28,7 @@ import com.alexgarin.sonalex.core.Item
 import com.alexgarin.sonalex.core.JellyfinClient
 import com.alexgarin.sonalex.core.ServerFeatures
 import com.alexgarin.sonalex.core.SonalexApi
+import com.alexgarin.sonalex.widgets.Widgets
 import com.alexgarin.sonalex.core.Sym
 import com.alexgarin.sonalex.core.ToastCenter
 import com.alexgarin.sonalex.core.atomicWrite
@@ -180,6 +181,7 @@ object PlayerManager {
             while (isActive) {
                 delay(1_000)
                 checkPlayback()
+                Widgets.tick()
             }
         }
     }

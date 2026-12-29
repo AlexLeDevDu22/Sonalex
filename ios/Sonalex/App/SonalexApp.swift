@@ -13,6 +13,8 @@ struct SonalexApp: App {
     init() {
         // Artwork is cached on disk across launches.
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 1 << 30)
+        // Before any scene: a widget's button can start the app in the background.
+        WidgetPublisher.shared.start()
     }
 
     var body: some Scene {
@@ -55,6 +57,7 @@ struct RootView: View {
             await ServerFeatures.shared.refresh()
             // Playlists at once from the device, then fresh (and their last use on every device).
             Task { await PlaylistStore.shared.refresh(force: true) }
+            WidgetPublisher.shared.refreshHome(force: true)
             Community.shared.startPresence()
             await PlaylistNames.shared.load()
             await PlaylistSharing.shared.load()
@@ -68,6 +71,7 @@ struct RootView: View {
             if phase == .active, session.session != nil {
                 Task { await Community.shared.refreshRequests() }
                 Task { await PlaylistStore.shared.refresh() }
+                WidgetPublisher.shared.refreshHome(force: true)
                 Community.shared.startPresence()
             } else if phase == .background {
                 Community.shared.stopPresence()
