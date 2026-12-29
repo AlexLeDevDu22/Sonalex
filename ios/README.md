@@ -18,9 +18,11 @@ cd ios && xcodegen && open Sonalex.xcodeproj
 ```
 
 1. **Xcode → Settings → Accounts → +**: add your Apple ID.
-2. Target **Sonalex → Signing & Capabilities**: pick your team. The `com.alexgarin.sonalex`
+2. Targets **Sonalex** and **SonalexWidgets → Signing & Capabilities**: pick your team in both (Xcode
+   creates the App Group they share). The `com.alexgarin.sonalex`
    identifier belongs to the App Store app: replace the `com.alexgarin` prefix in `project.yml`
-   (`bundleIdPrefix` and both `PRODUCT_BUNDLE_IDENTIFIER`), then run `xcodegen` again.
+   (`bundleIdPrefix` and every `PRODUCT_BUNDLE_IDENTIFIER`) and the `group.com.alexgarin.sonalex` App
+   Group in the `.entitlements` files and `WidgetShared/WidgetData.swift`, then run `xcodegen` again.
 3. Plug in the iPhone, turn on **Developer Mode** (Settings → Privacy & Security), then ▶.
    The first time: **Settings → General → VPN & Device Management → Trust**.
 
@@ -54,4 +56,5 @@ The `sonalex://` scheme is declared in `project.yml` and in `Sonalex/Info.plist`
 | `Sonalex/Ambilight` | Ambilight lights of a Mac on the network: Bonjour discovery, pairing, live audio streaming |
 | `Sonalex/Views` | the screens |
 | `SonalexMenuBar` | the Mac menu bar icon (AppKit plug-in, loaded by the Catalyst app) |
+| `SonalexWidgets`, `WidgetShared` | the widgets (WidgetKit) and what the app hands them: JSON + pictures in the App Group, written by `App/WidgetPublisher.swift`; their buttons run in the app (`AudioPlaybackIntent`) |
 | `Sonalex/Resources` | icons, accent color, `PrivacyInfo.xcprivacy` |

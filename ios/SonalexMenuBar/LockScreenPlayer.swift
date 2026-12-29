@@ -325,7 +325,7 @@ struct LoginSpot: Equatable {
     /// The line under the field ("Touch ID or Enter Password"). The "?" beside the field stays covered.
     let hint: CGRect
     /// The photos put everything this much too low: set by eye on the real lock screen.
-    private static let lift: CGFloat = 4
+    private static let lift: CGFloat = 1
 
     init(size: CGSize) {
         let defaults = UserDefaults.standard
@@ -858,6 +858,7 @@ final class LockStageView: NSView {
     private let fallbackDim = CALayer()
     private let fallbackHoles = CAShapeLayer()
     private var uniforms = [Float](repeating: 0, count: LockStageUniform.count)
+    private static let blend = (0...8).map { exp(-Double($0 * $0) / 18) }
 
     private let clockLayer = CATextLayer()
     private let dateLayer = CATextLayer()
@@ -1662,9 +1663,19 @@ final class LockStageView: NSView {
         uniforms[U.energy] = Float(engine.energy)
         for i in 0..<4 { uniforms[U.bands + i] = Float(engine.bands[i]) }
         // Softer than the bars of the menu bar: light swells and falls back, it doesn't flicker.
-        for (i, v) in engine.spectrum.enumerated() where U.spectrum + i < uniforms.count {
+        // Each bar is blended with its neighbours: the waves are swells, without teeth.
+        let bars = engine.spectrum.count
+        for i in 0..<bars where U.spectrum + i < uniforms.count {
+            var sum = 0.0
+            var weights = 0.0
+            for d in -8...8 {
+                let w = Self.blend[abs(d)]
+                sum += engine.spectrum[min(abs(i + d), bars - 1)] * w
+                weights += w
+            }
+            let v = Float(sum / weights)
             let old = uniforms[U.spectrum + i]
-            uniforms[U.spectrum + i] = old + (Float(v) - old) * (Float(v) > old ? 0.22 : 0.07)
+            uniforms[U.spectrum + i] = old + (v - old) * (v > old ? 0.22 : 0.07)
         }
         uniforms[U.beat] = Float(engine.beat)
         uniforms[U.playing] = Float(min(max((restScale - 0.92) / 0.08, 0), 1))
@@ -1741,7 +1752,8 @@ private final class LockAwakeView: NSView {
             self?.toggle()
             self?.reload()
         }
-        b.imagePosition = .imageLeading
+        b.imagePosition = .imageOnly
+        b.imageScaling = .scaleNone
         addSubview(b)
         button = b
         reload()
@@ -1754,13 +1766,28 @@ private final class LockAwakeView: NSView {
         let k = geo.k
         let on = MacPlayerSettings.lockScreenStaysOn
         let color: NSColor = on ? .black : NSColor.white.withAlphaComponent(0.88)
-        b.image = symbol(on ? "sun.max.fill" : "sun.max", size: 11 * k, weight: .semibold)
-        b.contentTintColor = color
-        b.attributedTitle = NSAttributedString(string: on ? " Screen Stays On" : " Keep Screen On", attributes: [
+        let title = on ? "Screen Stays On" : "Keep Screen On"
+        // Icon and text as one centered picture: NSButton puts its icon against the edge, where the
+        // pill's round end cuts it.
+        let text = NSAttributedString(string: title, attributes: [
             .font: NSFont.systemFont(ofSize: 12 * k, weight: .semibold), .foregroundColor: color])
+        let icon = symbol(on ? "sun.max.fill" : "sun.max", size: 12 * k, weight: .semibold)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12 * k, weight: .semibold)
+                .applying(.init(paletteColors: [color])))
+        let iconSize = icon?.size ?? .zero
+        let textSize = text.size()
+        let gap = 6 * k
+        let content = NSSize(width: ceil(iconSize.width + gap + textSize.width),
+                             height: ceil(max(iconSize.height, textSize.height)))
+        b.image = NSImage(size: content, flipped: false) { rect in
+            icon?.draw(in: NSRect(x: 0, y: (rect.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height))
+            text.draw(at: NSPoint(x: iconSize.width + gap, y: (rect.height - textSize.height) / 2))
+            return true
+        }
+        b.setAccessibilityLabel(title)
         b.layer?.cornerRadius = 15 * k
         b.layer?.backgroundColor = NSColor.white.withAlphaComponent(on ? 0.95 : 0.13).cgColor
-        let width = min(b.intrinsicContentSize.width + 24 * k, bounds.width)
+        let width = min(content.width + 28 * k, bounds.width)
         b.frame = CGRect(x: bounds.width - width, y: 0, width: width, height: 30 * k)
     }
 }

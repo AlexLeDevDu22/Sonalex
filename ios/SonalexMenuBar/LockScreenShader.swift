@@ -10,8 +10,9 @@ import Foundation
 //   4. a dark veil for the text (a bit more under the lyrics), the cover lighting the backdrop
 //      under it, a quiet pool of light behind the login, a vignette, a hint of the beat, grain
 //      (no banding in the gradients);
-//   5. a soft glow rising from the bottom edge with the spectrum: bass in the middle, treble on the
-//      sides. Everything follows the sound, more or less strongly with the song's drive.
+//   5. three waves of light along the bottom edge, drawn by the real spectrum (the same as the
+//      app's Now Playing, `SoundWaves`), lower around the login. Everything follows the sound,
+//      more or less strongly with the song's drive.
 // It covers the whole screen but for holes in the exact shape of macOS's login: the profile picture
 // (always), the password field and the line under it (as soon as a key is pressed or the mouse
 // comes near). The cover, the text and the lyrics are Core Animation layers on top.
@@ -23,7 +24,8 @@ import Foundation
 //   20 flow phase · 21 drive (0 calm … 1 energetic) · 22 has cover (0/1) · 23 unused · 24…43 palette (5 × rgba) · 44…47 ripple ages (unused) · 48…51 ripple
 //   strengths (unused) · 53 lyrics column x (px, 0 = none) · login holes (px): 56…58 picture
 //   (center, radius) · 59…62 field (center, half size) · 63…65 unused · 66…69 the
-//   line under the field (center, half size) · 72…119 spectrum, eased (48 bars, bass to treble)
+//   line under the field (center, half size) · 72…119 spectrum, eased and blended with its neighbours
+//   (48 bars, bass to treble)
 // Texture 0: the blurred cover.
 
 enum LockStageUniform {
@@ -100,6 +102,17 @@ float spectrumAt(constant float *u, float x) {
     float p = clamp(x, 0.0, 1.0) * 46.99;
     int i = int(floor(p));
     return mix(u[72 + i], u[73 + i], fract(p));
+}
+
+/// Height (0…1 of the screen) of one of the three waves at `x`: the bass makes the big swell, which
+/// wanders along the edge, the highs the ripples on its sides. Same formula as the app's SoundWaves.
+float waveAt(constant float *u, float x, int r, float phase) {
+    float fr = float(r);
+    float turn = x * (0.85 + 0.22 * fr) + 0.31 * fr + phase * (0.013 + 0.006 * fr) * (r == 1 ? -1.0 : 1.0);
+    float place = 0.5 - 0.5 * cos(turn * 6.2831853);
+    float level = spectrumAt(u, place * 0.86);
+    float sway = 0.5 + 0.5 * sin(x * (5.0 + 2.0 * fr) + phase * (0.35 + 0.1 * fr) + fr * 2.1);
+    return 0.030 + 0.018 * sway + level * (0.30 - 0.055 * fr) * (0.82 + 0.18 * sway);
 }
 
 float sdRoundRect(float2 p, float2 halfSize, float r) {
@@ -182,16 +195,23 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float halo = smoothstep(0.0, 1.0, 1.0 - length(toLogin) / (150.0 * ps)) * 0.16;
     col = 1.0 - (1.0 - col) * (1.0 - colorAt(u, 0) * halo);
 
-    // The sound itself: a soft glow rising from the bottom edge, bass in the middle.
-    float across = abs(frag.x / res.x - 0.5) * 2.0;
-    float level = 0.0;
-    for (int j = -3; j <= 3; j++) {
-        level += spectrumAt(u, across * 0.85 + float(j) * 0.03) * (1.0 - abs(float(j)) * 0.25) * 0.25;
+    // The sound itself: three waves of light along the bottom, one behind the other.
+    float px = frag.x / res.x;
+    float up = (res.y - frag.y) / res.y;
+    float nearLogin = exp(-pow((frag.x - avatar.x) / (190.0 * ps), 2.0));
+    for (int r = 0; r < 3; r++) {
+        float fr = float(r);
+        float crest = waveAt(u, px, r, phase) * (0.60 + 0.40 * drive) * (1.0 - 0.45 * nearLogin);
+        float d = crest - up;
+        float3 tint = colorAt(u, r == 0 ? 2 : (r == 1 ? 1 : 0));
+        tint = mix(tint, float3(1.0), 0.05 + 0.05 * fr);
+        float edge = smoothstep(0.0, 1.5 / res.y, d);
+        float body = edge * (0.04 + 0.30 * exp(-max(d, 0.0) * 13.0));
+        float line = exp(-abs(d) * res.y / (1.3 * ps)) * 0.42;
+        float mist = exp(-abs(d) * res.y / (20.0 * ps)) * 0.16;
+        float a = (body + line + mist) * smoothstep(0.0, 0.05, crest) * (0.75 + 0.25 * fr / 2.0);
+        col = 1.0 - (1.0 - col) * (1.0 - tint * clamp(a, 0.0, 0.85));
     }
-    level *= react * (0.88 + 0.12 * sin(across * 5.0 - phase * 0.5));
-    float rise = (res.y - frag.y) / (res.y * (0.07 + 0.36 * level));
-    float curtain = exp(-rise * 1.7) * min(0.05 + 0.62 * level, 0.5);
-    col = 1.0 - (1.0 - col) * (1.0 - paletteAt(u, frag.x / res.x * 0.55 + flow * 0.12) * curtain);
 
     // Vignette, a hint of the beat, grain.
     float vd = length(frag - res * 0.5);

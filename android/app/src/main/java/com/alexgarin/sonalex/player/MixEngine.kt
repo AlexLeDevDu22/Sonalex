@@ -2,6 +2,7 @@
 
 package com.alexgarin.sonalex.player
 
+import android.media.MediaCodecList
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -109,7 +110,7 @@ object MixEngine {
 
     private val cacheDir: File by lazy { File(App.context.cacheDir, "mix").apply { mkdirs(); clean(this) } }
 
-    private fun player(): ExoPlayer = engine ?: ExoPlayer.Builder(App.context)
+    private fun player(): ExoPlayer = engine ?: ExoPlayer.Builder(App.context, LevelsRenderersFactory(App.context))
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -197,8 +198,23 @@ object MixEngine {
         }
     }
 
+    /**
+     * The server renders the pieces in ALAC, which many Android devices can't decode: they would
+     * play in silence. There, the plain player keeps the song.
+     */
+    private val playable: Boolean by lazy {
+        val ok = runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { c ->
+                !c.isEncoder && c.supportedTypes.any { it.equals("audio/alac", ignoreCase = true) }
+            }
+        }.getOrDefault(false)
+        if (!ok) PlayerDiagnostics.log("mixNotPlayable", mapOf("missing" to "alac"))
+        ok
+    }
+
     /** ExoPlayer just started `entry`: take over in sync a few seconds later. */
     fun handOverSoon(entry: QueueEntry) {
+        if (!playable) return
         if (!PlayerManager.engineMode || active || System.currentTimeMillis() < unavailableUntil) return
         takeover?.cancel()
         val at = PlayerManager.currentTime + handOverLead

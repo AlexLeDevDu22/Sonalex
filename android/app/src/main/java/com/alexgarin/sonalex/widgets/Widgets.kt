@@ -29,8 +29,6 @@ import com.alexgarin.sonalex.core.OnlineArtist
 import com.alexgarin.sonalex.core.ServerFeatures
 import com.alexgarin.sonalex.core.SessionStore
 import com.alexgarin.sonalex.core.SonalexApi
-import com.alexgarin.sonalex.core.title
-import com.alexgarin.sonalex.core.artistLine
 import com.alexgarin.sonalex.player.ConnectManager
 import com.alexgarin.sonalex.player.MomentFavorite
 import com.alexgarin.sonalex.player.PlaybackService
@@ -391,7 +389,7 @@ object Widgets {
                 setOnClickPendingIntent(R.id.w_star, button("favorite"))
                 setOnClickPendingIntent(R.id.w_previous, button("previous"))
                 setOnClickPendingIntent(R.id.w_next, button("next"))
-                if (!s.large) leftPadding(WidgetPainter.sideWidth(s) + 32, 16)
+                if (!s.large) leftPadding(WidgetPainter.sideWidth(s) + 32, s.pad)
             }
             setOnClickPendingIntent(R.id.w_root, page(PlayerManager.openIntent(), 0))
         }
@@ -404,12 +402,13 @@ object Widgets {
         val back = paint { if (medium) WidgetPainter.vinyl(s, art) else WidgetPainter.full(s, art) }
         return views(if (medium) R.layout.widget_moment_medium else R.layout.widget_moment_small).apply {
             setImageViewBitmap(R.id.w_back, back)
+            setViewVisibility(R.id.w_plays, if (s.h < 130) View.GONE else View.VISIBLE)
             setTextViewText(R.id.w_plays, if (song.plays > 0) "${song.plays} this week" else "Of the moment")
             setTextViewText(R.id.w_title, song.item.title)
             setTextViewText(R.id.w_artist, song.item.artistLine)
             setOnClickPendingIntent(R.id.w_play, button("moment"))
             setOnClickPendingIntent(R.id.w_root, page(homePage, 1))
-            if (medium) leftPadding((WidgetPainter.vinylSide(s) * 1.37f).toInt() + 30, 16)
+            if (medium) leftPadding((WidgetPainter.vinylSide(s) * 1.37f).toInt() + 30, s.pad)
         }
     }
 
@@ -421,14 +420,15 @@ object Widgets {
     private suspend fun onRepeat(s: WidgetSize): RemoteViews {
         val h = home()
         if (h.top.isEmpty()) return empty("On Repeat", "The songs you play the most will line up here.")
-        val large = s.h >= 290
-        val shown = if (large) 5 else 4
+        val large = s.listed > 0
+        val shown = if (large) s.listed + 1 else 4
         val songs = h.top.take(shown)
         val arts = songs.map { cover(it.item) }
         val back = paint { if (large) WidgetPainter.ranking(s, arts) else WidgetPainter.shelf(s, arts) }
         return views(if (large) R.layout.widget_repeat_large else R.layout.widget_repeat_medium).apply {
             setImageViewBitmap(R.id.w_back, back)
             setTextViewText(R.id.w_days, if (h.days == 7) "This week" else "This month")
+            if (large) for (i in shown until rows.size) setViewVisibility(rows[i], View.GONE)
             for (i in 0 until shown) {
                 val song = songs.getOrNull(i)
                 setViewVisibility(rows[i], if (song == null) View.INVISIBLE else View.VISIBLE)

@@ -130,16 +130,18 @@ final class WidgetPublisher {
         // Every device's listening when the server knows it, else what was played on this one.
         let local = MomentFavorite.shared
         var ranked: [(item: Item, plays: Int)] = []
-        var moment: (item: Item, plays: Int)? = local.current.map { ($0, local.weekCount) }
+        var moment: (item: Item, plays: Int)? = local.current.map { (item: $0, plays: local.weekCount) }
         home.days = 7
         if ServerFeatures.shared.accounts, let top: Top = try? await SonalexAPI.shared.fetch("/api/me/top") {
             let ids = top.songs.map(\.itemId) + (top.moment.map { [$0.itemId] } ?? [])
             guard !ids.isEmpty else { return await publishArtist(home, songs, old: old, userId: userId) }
             guard let items = try? await JellyfinClient.shared.items(["Ids": ids.joined(separator: ",")]) else { return }
             let byId = Dictionary(items.map { (Self.plain($0.id), $0) }, uniquingKeysWith: { a, _ in a })
-            ranked = top.songs.compactMap { s in byId[Self.plain(s.itemId)].map { ($0, s.plays) } }
+            ranked = top.songs.compactMap { s -> (item: Item, plays: Int)? in
+                byId[Self.plain(s.itemId)].map { (item: $0, plays: s.plays) }
+            }
             home.days = top.days
-            if let m = top.moment, let item = byId[Self.plain(m.itemId)] { moment = (item, m.plays) }
+            if let m = top.moment, let item = byId[Self.plain(m.itemId)] { moment = (item: item, plays: m.plays) }
         } else {
             ranked = local.top(limit: 10)
         }

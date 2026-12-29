@@ -88,6 +88,7 @@ object ConnectManager {
     }
     private var socket: WebSocket? = null
     private var loop: Job? = null
+    private var levels: Job? = null
     private var stateJob: Job? = null
     private var graceJob: Job? = null
     private var lastProgress = 0L
@@ -100,6 +101,7 @@ object ConnectManager {
     fun start() {
         if (loop != null) return
         loop = App.scope.launch { run() }
+        levels = App.scope.launch { shareLevels() }
     }
 
     /** App back to the front, network change: if the link may have broken, reconnect now. */
@@ -119,6 +121,8 @@ object ConnectManager {
     fun stop() {
         loop?.cancel()
         loop = null
+        levels?.cancel()
+        SoundLevels.shared = false
         socket?.close(1001, null)
         socket = null
         val wasRemote = isRemote
@@ -126,6 +130,19 @@ object ConnectManager {
         devices = emptyList()
         activeId = null
         if (wasRemote) PlayerManager.remoteEnded()
+    }
+
+    /** Visualizer: while this device plays, its bars ~20×/s so the others show the same. */
+    private suspend fun shareLevels() {
+        while (App.scope.isActive) {
+            val share = connected && activeId == myId && hasOtherDevices && PlayerManager.isPlaying
+            SoundLevels.shared = share
+            if (!share) { delay(1_000); continue }
+            delay(50)
+            val spectrum = SoundLevels.spectrum() ?: continue
+            fun short(v: Float) = (v * 100).roundToInt() / 100.0
+            send(mapOf("type" to "viz", "b" to SoundLevels.bands(spectrum).map(::short), "s" to spectrum.map(::short)))
+        }
     }
 
     private suspend fun run() {
@@ -236,6 +253,11 @@ object ConnectManager {
                     msg["time"]?.jsonPrimitive?.doubleOrNull, msg["isPlaying"]?.jsonPrimitive?.booleanOrNull,
                     msg["duration"]?.jsonPrimitive?.doubleOrNull, msg["index"]?.jsonPrimitive?.intOrNull,
                 )
+            }
+            "viz" -> {
+                if (!isRemote) return
+                runCatching { msg["s"]!!.jsonArray.map { it.jsonPrimitive.content.toFloat() } }.getOrNull()
+                    ?.let { SoundLevels.pushRemote(it.toFloatArray()) }
             }
             "command" -> {
                 if (isRemote) return

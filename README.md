@@ -61,7 +61,7 @@ How to get them, and what I use myself: [`backend/README.md`](backend/README.md#
 
 | Folder | Contents |
 |---|---|
-| `ios/` | The app (SwiftUI, iOS 18+, Mac Catalyst) |
+| `ios/` | The app (SwiftUI, iOS 18+, Mac Catalyst) and its widgets (`SonalexWidgets/`) |
 | `backend/` | The Sonalex server and the Spotify sync |
 | `deploy/` | Install: `setup.sh`, systemd service and Caddy templates |
 | `docs/` | Mac integrations (`now-playing-mac.md`), App Store listing (`app-store/`) |

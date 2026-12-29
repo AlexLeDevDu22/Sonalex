@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -37,9 +38,9 @@ struct NowPlayingProvider: TimelineProvider {
 struct NowPlayingWidget: Widget {
     private static var families: [WidgetFamily] {
         #if targetEnvironment(macCatalyst)
-        [.systemSmall, .systemMedium, .systemLarge]
+        return [.systemSmall, .systemMedium, .systemLarge]
         #else
-        [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline]
+        return [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline]
         #endif
     }
 

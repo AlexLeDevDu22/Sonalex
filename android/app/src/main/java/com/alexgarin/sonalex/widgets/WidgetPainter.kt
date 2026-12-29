@@ -23,6 +23,10 @@ import kotlin.math.min
 data class WidgetSize(val w: Int, val h: Int) {
     val large get() = h >= 250 && w >= 220
     val small get() = w < 240 && !large
+    /** Around the content; tighter on a very low widget. */
+    val pad get() = if (h < 130) 10 else 16
+    /** Songs listed under the first one of On Repeat (0: too low for a list, a row of covers instead). */
+    val listed get() = ((h - 138) / 40).coerceIn(0, 4).let { if (it < 2) 0 else it }
 }
 
 /** The pictures behind the widgets' texts, at their exact size, corners included. All sizes in dp. */
@@ -115,7 +119,7 @@ object WidgetPainter {
             shader = LinearGradient(r.left, r.top, if (sideways) r.right else r.left, if (sideways) r.top else r.bottom,
                 intArrayOf(Color.BLACK, Color.BLACK, Color.TRANSPARENT), floatArrayOf(0f, from, 0.97f), Shader.TileMode.CLAMP)
         }
-        drawRect(r, fade)
+        drawPaint(fade)  // the whole layer: a rect's own soft edge would leave a hairline
         restoreToCount(layer)
     }
 
@@ -140,7 +144,7 @@ object WidgetPainter {
         drawRect(0f, 0f, s.w.toFloat(), h, dark)
     }
 
-    fun sideWidth(s: WidgetSize) = min(s.h - 32, (s.w * 0.42f).toInt())
+    fun sideWidth(s: WidgetSize) = min(s.h - 2 * s.pad, (s.w * 0.42f).toInt())
 
     /** A square cover on the left. */
     fun side(s: WidgetSize, art: Bitmap?) = page(s) {
@@ -156,7 +160,7 @@ object WidgetPainter {
         melting(art, RectF(0f, 0f, s.w.toFloat(), s.h * part), 0.55f)
     }
 
-    fun vinylSide(s: WidgetSize) = min((s.h - 32).toFloat(), s.w * 0.36f)
+    fun vinylSide(s: WidgetSize) = min((s.h - 2 * s.pad).toFloat(), s.w * 0.36f)
 
     /** The record, half out of its sleeve. */
     fun vinyl(s: WidgetSize, art: Bitmap?) = page(s) {
@@ -189,7 +193,7 @@ object WidgetPainter {
         // Between the header and the two lines of text at the bottom.
         val height = max(30f, s.h - 42f - 14f - 32f)
         val width = min(column - 26f, height)
-        val y = 42f + (height - min(height, width * 1.12f)) / 2
+        val y = 42f + height - min(height, width * 1.12f)  // right above the titles
         arts.forEachIndexed { i, art ->
             val x = 14f + i * column
             val r = RectF(x + 22f, y, x + 22f + width, y + min(height, width * 1.12f))
@@ -201,7 +205,7 @@ object WidgetPainter {
     /** The first song's cover on top, then the four others in a list. */
     fun ranking(s: WidgetSize, arts: List<Bitmap?>) = page(s) {
         backdrop(s, arts.firstOrNull())
-        val first = s.h - 18f - 160f  // where the list starts (4 rows of 40)
+        val first = s.h - 18f - s.listed * 40f  // where the list starts
         melting(arts.firstOrNull(), RectF(0f, 0f, s.w.toFloat(), first + 6f), 0.42f)
         val dark = Paint().apply { shader = LinearGradient(0f, 0f, 0f, 60f, 0x5A000000, 0, Shader.TileMode.CLAMP) }
         drawRect(0f, 0f, s.w.toFloat(), 60f, dark)
@@ -212,7 +216,7 @@ object WidgetPainter {
             textAlign = Paint.Align.CENTER
             color = 0xA6FFFFFF.toInt()
         }
-        arts.drop(1).forEachIndexed { i, art ->
+        arts.drop(1).take(s.listed).forEachIndexed { i, art ->
             val y = first + i * 40f
             drawText("${i + 2}", 26f, y + 25.5f, number)
             picture(art, RectF(43f, y + 3f, 77f, y + 37f), 7f)

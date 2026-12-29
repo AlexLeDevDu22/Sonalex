@@ -167,7 +167,7 @@ object PlayerManager {
             .setBufferDurationsMs(30_000, 150_000, 1_000, 2_500)
             .setBackBuffer(30_000, true)
             .build()
-        exo = ExoPlayer.Builder(App.context)
+        exo = ExoPlayer.Builder(App.context, LevelsRenderersFactory(App.context))
             .setMediaSourceFactory(DefaultMediaSourceFactory(SonalexDataSource.Factory()))
             .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)

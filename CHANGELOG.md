@@ -3,8 +3,30 @@
 Store release notes live in [`docs/app-store/releases/`](docs/app-store/releases/).
 Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/project.yml`.
 
-## 1.4 (build 6) — Instant playlists, offline playlists, "Add to …?" after a favorite, no skips when the network drops
-Every change ships on **iOS, Android and the web app** (the lock screen is Mac only).
+## 1.4 (build 6) — Widgets, instant playlists, offline playlists, "Add to …?" after a favorite, no skips when the network drops
+Every change ships on **iOS, Android and the web app** (the lock screen is Mac only; the widgets are
+for iPhone, iPad, Mac and Android).
+
+Widgets
+- **Now Playing** (small, medium, large): the cover melting into its own colors, the progress (it
+  moves by itself on iPhone and Mac), play / pause, previous, next and ★ without opening the app,
+  and the device it plays on. On the iPhone's Lock Screen too: round, rectangular, inline.
+- **Song of the Moment** (small, medium): the record half out of its sleeve, how many times you
+  played it this week, and a tap to play it.
+- **On Repeat** (medium, large): your most played songs of the last 7 days (30 when the week was
+  quiet), ranked, each one playable. Counted on the server, so every device adds up
+  (`/api/me/top`); without it, what was played on this device.
+- **Artist of the Day** (small, medium): opens their page; the medium one plays them.
+- No "Up Next" anywhere: no spoilers. The widgets never sign in: the app hands them the titles and
+  pictures (App Group on Apple), and signing out empties them.
+
+Visualizer in Now Playing (iOS, Mac, Android)
+- **The same waves in the app**, behind the player's controls: they follow the song playing here, or
+  on the device being controlled; fainter behind the lyrics and the queue, nearly flat when paused.
+- Android now measures the sound it plays (no permission needed) and shares it, so the Mac's lock
+  screen and the other devices show the real spectrum of a song playing on Android too.
+- **Android, Mix**: the server's pieces are ALAC, which many Android devices can't decode, so Mix
+  played in silence there. The plain player now keeps the song on those devices.
 
 Playlists
 - **Playlists show at once**, on every screen (library, sidebar on the Mac, Home, the Add to a
@@ -49,6 +71,11 @@ Speed (iOS first)
   background at launch and when the app comes back.
 
 Mac lock screen (redesigned)
+- **A real visualizer**: three waves of light in the cover's colors rise from the bottom of the
+  screen, drawn by the song's real spectrum, and dip around the login. The pools of light breathe
+  with their own part of the sound. Calm songs stay calm.
+- **Keep Screen On** (button, top right): the locked Mac no longer turns its screen off after a few
+  seconds. Remembered; lets go once the music has been paused for 5 minutes.
 - **The whole screen, with holes for the login**: the design now covers everything but the exact
   shapes of macOS's login, measured on photos of the real lock screen — the round profile picture
   (ringed in white) and the password field. At rest your name is under the picture; the field opens

@@ -209,6 +209,9 @@ private fun NowPlayingScreen() {
             .background(Color.Black),
     ) {
         NowPlayingBackground(palette)
+        // The sound itself; fainter behind the lyrics and the queue.
+        val waves by animateFloatAsState(if (mode == Mode.ARTWORK) 1f else 0.6f, tween(300), label = "waves")
+        SoundWaves(palette, player.isPlaying, Modifier.fillMaxSize().graphicsLayer { alpha = waves })
         Column(Modifier.fillMaxSize().padding(top = top, bottom = bottom.coerceAtLeast(12.dp) + 4.dp).padding(horizontal = 28.dp)) {
             // Grabber.
             Box(Modifier.fillMaxWidth().height(24.dp).then(dragToDismiss).pointerInput(Unit) { detectTapGestures { player.showNowPlaying = false } },

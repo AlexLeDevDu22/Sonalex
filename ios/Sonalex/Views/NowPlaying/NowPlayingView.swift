@@ -63,6 +63,9 @@ struct NowPlayingView: View {
             // Behind the controls, on top of the artwork colors.
             ZStack {
                 NowPlayingBackground(palette: palette)
+                // The sound itself; fainter behind the lyrics and the queue.
+                SoundWaves(palette: palette, playing: player.isPlaying)
+                    .opacity(mode == .artwork ? 1 : 0.6)
                 AmbientGlowOverlay()
             }
         }
