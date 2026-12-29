@@ -229,15 +229,52 @@ private final class LockScreenWindow: NSPanel {
 
 // MARK: - Layout
 
+/// Where macOS draws the login on the lock screen, in the screen's top-left coordinates. Measured
+/// on photos of the real lock screen (macOS on a 1470 × 956 MacBook Air, two photos agreeing within
+/// half a point): fixed sizes, centered, at a fixed distance from the bottom of the screen. The
+/// stage covers everything but these shapes.
+///
+/// If macOS ever moves them: `defaults write com.alexgarin.sonalex lockScreenLoginX -float 2` (to
+/// the right) and `lockScreenLoginY -float 2` (up), in points.
+struct LoginSpot: Equatable {
+    /// The round profile picture (48 pt).
+    let avatar: CGPoint
+    static let avatarRadius: CGFloat = 24
+    /// The password field (160 × 29, fully rounded). The user's name is there until a key is pressed.
+    let field: CGRect
+    /// The "?" at the end of the field, and the line under it ("Touch ID or Enter Password").
+    let help: CGPoint
+    static let helpRadius: CGFloat = 11.2
+    let hint: CGRect
+
+    init(size: CGSize) {
+        let defaults = UserDefaults.standard
+        let x = size.width / 2 + CGFloat(defaults.double(forKey: "lockScreenLoginX"))
+        let bottom = size.height - CGFloat(defaults.double(forKey: "lockScreenLoginY"))
+        avatar = CGPoint(x: x, y: bottom - 140.3)
+        field = CGRect(x: x - 80, y: bottom - 90.4 - 14.5, width: 160, height: 29)
+        help = CGPoint(x: x + 99.9, y: bottom - 89.9)
+        hint = CGRect(x: x - 84, y: bottom - 60.5 - 9, width: 168, height: 18)
+    }
+
+    /// Nothing of ours goes in there.
+    var top: CGFloat { avatar.y - Self.avatarRadius - 20 }
+    var left: CGFloat { hint.minX }
+    var right: CGFloat { help.x + Self.helpRadius + 20 }
+    /// The mouse in there opens the password field's hole.
+    var zone: CGRect { CGRect(x: avatar.x - 150, y: top, width: 300, height: hint.maxY + 24 - top) }
+}
+
 /// Where everything goes, in the screen's top-left coordinates, worked out from the screen itself
 /// (a 13" MacBook up to an ultrawide display: one design unit `k`, no fixed sizes) and from what
-/// there is to show:
-/// - with synced lyrics: the cover on the left with the title, progress and controls right under
-///   it, the lyrics on the right, the clock top right — Apple Music's full-screen player;
-/// - without lyrics (or on a tall screen): the cover and all of it centered.
-/// Everything stays above the bottom quarter, where macOS shows the login (avatar, password).
+/// there is to show. The whole screen is used, around macOS's login (`LoginSpot`, bottom center):
+/// - with synced lyrics: the cover on the left, as big as the login lets it be, with the title,
+///   progress and controls right under it; the lyrics on the right; the clock bottom right, on the
+///   same line as the controls and the login;
+/// - without lyrics (or on a tall screen): the cover and all of it centered above the login.
 struct LockLayout: Equatable {
     let size: CGSize
+    let login: LoginSpot
     /// Cover on the left, lyrics on the right.
     let split: Bool
     /// "Playing on …" under the artist.
@@ -246,13 +283,11 @@ struct LockLayout: Equatable {
     let devices: Bool
     /// The design unit: 1 on a 14" MacBook Pro (1512 × 982 points).
     let k: CGFloat
-    /// Content goes from `top` to `bottom`; below is the login.
-    let top: CGFloat
-    let bottom: CGFloat
     let coverRect: CGRect
     let lyricsRect: CGRect
-    /// The clock's right edge (it sits top right).
+    /// The clock's right edge and top (it sits bottom right).
     let clockRight: CGFloat
+    let clockTop: CGFloat
     let titleSize: CGFloat
     let artistSize: CGFloat
     let badgeSize: CGFloat
@@ -268,22 +303,25 @@ struct LockLayout: Equatable {
         self.size = size
         self.remote = remote
         self.devices = devices
+        let login = LoginSpot(size: size)
+        self.login = login
         let w = size.width, h = size.height
         let k = min(max(min(w / 1512, h / 982), 0.8), 1.6)
         self.k = k
-        top = max(h * 0.07, 40)
-        bottom = h * 0.735
+        let top = max(h * 0.07, 40)
+        let bottom = h - top
         let side = max(w * 0.065, 56 * k)
         let contentHeight = bottom - top
         // Ultrawide: the content keeps sensible proportions, centered.
-        let contentWidth = min(w - 2 * side, contentHeight * 2.4)
+        let contentWidth = min(w - 2 * side, contentHeight * 2)
         let x0 = (w - contentWidth) / 2
-        split = lyrics && contentWidth / contentHeight > 1.2
+        let split = lyrics && contentWidth / contentHeight > 1.2
+        self.split = split
         titleSize = 30 * k
         artistSize = 22 * k
         badgeSize = 11.5 * k
         timeSize = 12 * k
-        lyricSize = min(max(contentHeight * 0.062, 28), 64)
+        lyricSize = min(max(contentHeight * 0.058, 28), 68)
         clockSize = 60 * k
         dateSize = 15 * k
 
@@ -292,17 +330,24 @@ struct LockLayout: Equatable {
         if remote { info += 6 * k + lh(badgeSize) }
         info += 24 * k + 5 * k + 9 * k + lh(timeSize) + 14 * k + 58 * k
         if devices { info += 14 * k + 30 * k }
-        let side0 = floor(min(contentHeight - info, split ? contentWidth * 0.40 : contentWidth * 0.55))
-        let s = max(side0, 160)
-        let blockTop = top + max(0, contentHeight - s - info) / 2
+
+        // Beside the login the block can go down to the bottom margin; centered, it stops above it.
+        let room = (split ? bottom : login.top - 4 * k) - top
+        let widest = split ? min(contentWidth * 0.42, login.left - 32 * k - x0) : contentWidth * 0.55
+        let s = max(floor(min(room - info, widest)), 160)
+        let blockTop = top + max(0, room - s - info) / 2
         let coverX = split ? x0 : (w - s) / 2
         coverRect = CGRect(x: coverX, y: blockTop, width: s, height: s)
-        let gap = min(max(contentWidth * 0.08, 60 * k), 150 * k)
-        let lyricsX = coverX + s + gap
+
+        let blockBottom = split ? blockTop + s + info : bottom
         clockRight = split ? x0 + contentWidth : w - side
-        let lyricsTop = top + lh(dateSize) + lh(clockSize) + 26 * k
-        lyricsRect = CGRect(x: lyricsX, y: lyricsTop, width: max(0, x0 + contentWidth - lyricsX),
-                            height: max(0, blockTop + s + info - lyricsTop))
+        clockTop = blockBottom - lh(clockSize) - lh(dateSize) + 8 * k
+
+        let lyricsX = coverX + s + min(max(contentWidth * 0.07, 48 * k), 130 * k)
+        var lyricsBottom = clockTop - 20 * k
+        if lyricsX < login.right { lyricsBottom = min(lyricsBottom, login.top - 8 * k) }
+        lyricsRect = CGRect(x: lyricsX, y: blockTop, width: max(0, x0 + contentWidth - lyricsX),
+                            height: max(0, lyricsBottom - blockTop))
     }
 
     // The block under the cover, top to bottom.
@@ -322,13 +367,6 @@ struct LockLayout: Equatable {
         CGRect(x: coverRect.minX - 12 * k, y: titleY - 6 * k, width: coverRect.width + 24 * k,
                height: infoBottom - titleY + 12 * k)
     }
-
-    /// Below this the stage fades out: macOS's login (avatar, name, password) shows through.
-    var loginFadeStart: CGFloat { max(bottom + 14 * k, size.height * 0.745) }
-    var loginFadeEnd: CGFloat { min(loginFadeStart + size.height * 0.09, size.height) }
-    /// How much of the stage stays over the login while nobody touches anything (all of it goes
-    /// as soon as the mouse moves or a key is pressed).
-    static let loginIdleAlpha: CGFloat = 0.62
 }
 
 // MARK: - Audio → motion
@@ -731,11 +769,17 @@ final class LockStageView: NSView {
     private var renderer: StageRenderer?
     private let fallback = CALayer()
     private let fallbackDim = CALayer()
-    private let fallbackFade = CAGradientLayer()
+    private let fallbackHoles = CAShapeLayer()
     private var uniforms = [Float](repeating: 0, count: LockStageUniform.count)
 
     private let clockLayer = CATextLayer()
     private let dateLayer = CATextLayer()
+
+    // Around the login: a ring on the profile picture's edge, the user's name while the field's
+    // hole is closed, a hairline around the field while it's open.
+    private let avatarRing = CAShapeLayer()
+    private let fieldRing = CAShapeLayer()
+    private let nameLayer = CATextLayer()
 
     private let coverFrame = CALayer()      // shadow, scale
     private let coverClip = CALayer()       // rounded corners
@@ -775,7 +819,15 @@ final class LockStageView: NSView {
     private var reveal: Double = 0
     private var controlsAlpha: CGFloat = 0
     private var started: TimeInterval = 0
-    var paused = false { didSet { link?.isPaused = paused } }
+    /// The password field's hole stays open until then (the screen just woke up).
+    private var openUntil: TimeInterval = 0
+    private var reportedKey = false
+    var paused = false {
+        didSet {
+            link?.isPaused = paused
+            if oldValue && !paused { openUntil = CACurrentMediaTime() + 15 }
+        }
+    }
 
     private static let upcomingOpacity: [Float] = [0.42, 0.3, 0.2, 0.12]
     private static let clockFormatter: DateFormatter = {
@@ -810,7 +862,7 @@ final class LockStageView: NSView {
             let r = try StageRenderer(size: geo.size, renderScale: min(scale, 1.0))
             renderer = r
             root.addSublayer(r.layer)
-            report("diag:lockScreen visualizer metal")
+            report("diag:lockScreen visualizer metal \(Int(geo.size.width))x\(Int(geo.size.height))@\(Int(scale))")
         } catch {
             let message = String(describing: error).replacingOccurrences(of: "\n", with: " ")
             report("diag:lockScreen visualizer fallback: " + String(message.prefix(900)))
@@ -823,11 +875,10 @@ final class LockStageView: NSView {
             container.frame = bounds
             container.addSublayer(fallback)
             container.addSublayer(fallbackDim)
-            // Same fade at the bottom as the shader: the login shows through.
-            fallbackFade.frame = bounds
-            fallbackFade.startPoint = CGPoint(x: 0.5, y: 1)
-            fallbackFade.endPoint = CGPoint(x: 0.5, y: 0)
-            container.mask = fallbackFade
+            // Same holes as the shader, always open: the login shows through.
+            fallbackHoles.frame = bounds
+            fallbackHoles.fillRule = .evenOdd
+            container.mask = fallbackHoles
             root.addSublayer(container)
         }
         build()
@@ -892,6 +943,20 @@ final class LockStageView: NSView {
         clockLayer.alignmentMode = .right
         dateLayer.alignmentMode = .right
 
+        textLayer(nameLayer)
+        nameLayer.alignmentMode = .center
+        for ring in [avatarRing, fieldRing] {
+            ring.frame = bounds
+            ring.contentsScale = scale
+            ring.fillColor = nil
+            root.addSublayer(ring)
+        }
+        avatarRing.strokeColor = NSColor.white.withAlphaComponent(0.92).cgColor
+        avatarRing.lineWidth = 3
+        fieldRing.strokeColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        fieldRing.lineWidth = 1
+        fieldRing.opacity = 0
+
         // The cover: flat, big, a soft deep shadow, a hairline edge. Nothing ever goes over it.
         coverFrame.shadowColor = NSColor.black.cgColor
         coverFrame.shadowOpacity = 0.55
@@ -914,7 +979,7 @@ final class LockStageView: NSView {
         // Lyrics: a stack that slides, faded at the top and bottom of its area.
         lyricsContainer.masksToBounds = true
         lyricsFade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
-        lyricsFade.locations = [0, 0.16, 0.8, 1]
+        lyricsFade.locations = [0, 0.12, 0.82, 1]
         lyricsFade.startPoint = CGPoint(x: 0.5, y: 1)
         lyricsFade.endPoint = CGPoint(x: 0.5, y: 0)
         lyricsContainer.mask = lyricsFade
@@ -1033,10 +1098,27 @@ final class LockStageView: NSView {
         lyricsContainer.frame = flip(g.lyricsRect)
         lyricsFade.frame = lyricsContainer.bounds
 
+        // The login: the ring straddles the picture's edge (it hides the hole's), the name sits
+        // where macOS writes it.
+        let login = g.login
+        let r = LoginSpot.avatarRadius + 0.5
+        let avatar = flip(CGRect(x: login.avatar.x - r, y: login.avatar.y - r, width: 2 * r, height: 2 * r))
+        avatarRing.path = CGPath(ellipseIn: avatar, transform: nil)
+        let field = flip(login.field)
+        let edge = field.insetBy(dx: -0.8, dy: -0.8)
+        fieldRing.path = CGPath(roundedRect: edge, cornerWidth: edge.height / 2, cornerHeight: edge.height / 2, transform: nil)
+        nameLayer.string = text(NSFullUserName(), font(15, .semibold), NSColor.white.withAlphaComponent(0.92))
+        let nameHeight = LockLayout.lh(15)
+        nameLayer.frame = flip(CGRect(x: login.avatar.x - 150, y: login.field.midY - 1 - nameHeight / 2,
+                                      width: 300, height: nameHeight))
         if renderer == nil {
-            let h = g.size.height
-            fallbackFade.colors = [NSColor.black, .black, NSColor.black.withAlphaComponent(LockLayout.loginIdleAlpha)].map(\.cgColor)
-            fallbackFade.locations = [0, NSNumber(value: Double(g.loginFadeStart / h)), NSNumber(value: Double(g.loginFadeEnd / h))]
+            let holes = CGMutablePath()
+            holes.addRect(bounds)
+            holes.addEllipse(in: avatar.insetBy(dx: 1, dy: 1))
+            holes.addRoundedRect(in: field, cornerWidth: field.height / 2, cornerHeight: field.height / 2)
+            let help = LoginSpot.helpRadius
+            holes.addEllipse(in: flip(CGRect(x: login.help.x - help, y: login.help.y - help, width: 2 * help, height: 2 * help)))
+            fallbackHoles.path = holes
         }
         CATransaction.commit()
     }
@@ -1065,6 +1147,33 @@ final class LockStageView: NSView {
         activeLyric = Int.min
     }
 
+    /// The narrowest width that doesn't take more lines than the full one: a long line breaks into
+    /// even halves, never with a word left alone at the end.
+    private static func balancedWidth(_ widths: [CGFloat], space: CGFloat, width: CGFloat) -> CGFloat {
+        func lines(_ limit: CGFloat) -> Int {
+            var count = 1
+            var x: CGFloat = 0
+            for w in widths {
+                if x > 0 && x + w > limit {
+                    count += 1
+                    x = 0
+                }
+                x += w + space
+            }
+            return count
+        }
+        let count = lines(width)
+        guard count > 1 else { return width }
+        var low = widths.max() ?? width
+        var high = width
+        guard low < high else { return width }
+        while high - low > 2 {
+            let middle = (low + high) / 2
+            if lines(middle) <= count { high = middle } else { low = middle }
+        }
+        return high
+    }
+
     private func buildLyrics() {
         let region = geo.lyricsRect
         let key = "\(model.id)|\(model.lyrics.count)|\(Int(region.width))|\(Int(region.height))|\(Int(geo.lyricSize))"
@@ -1087,13 +1196,16 @@ final class LockStageView: NSView {
                 words = ["•  •  •"]
             }
             // Our own wrapping: word frames, top-left within the line.
+            let strings = words.map { text($0, font) }
+            let widths = strings.map { ceil($0.size().width) + 2 }
+            let limit = Self.balancedWidth(widths, space: space, width: width)
             var frames: [CGRect] = []
             var x: CGFloat = 0
             var lineIndex: CGFloat = 0
-            for word in words {
-                let string = text(word, font)
-                let w = ceil(string.size().width) + 2
-                if x > 0 && x + w > width {
+            for (n, word) in words.enumerated() {
+                let string = strings[n]
+                let w = widths[n]
+                if x > 0 && x + w > limit {
                     lineIndex += 1
                     x = 0
                 }
@@ -1361,31 +1473,42 @@ final class LockStageView: NSView {
         let position = model.position(at: now)
         drive += (engine.drive(for: model.genreMood, at: t) - drive) * (1 - exp(-dt / 2))
 
-        // The mouse (read, not received: the stage takes no events) and the keyboard. Any of it
-        // clears the login area at once.
+        // The mouse (read, not received: the stage takes no events) and the keyboard. The password
+        // field's hole opens as soon as a key is pressed or the mouse comes near it, and for a
+        // while after the screen wakes up; the rest of the time the name is there.
         let m = NSEvent.mouseLocation
         let point = CGPoint(x: m.x - screenFrame.minX, y: screenFrame.maxY - m.y)
         if t == started { mouse = point }  // where it was when locking isn't a move
         if hypot(point.x - mouse.x, point.y - mouse.y) > 0.5 { lastMouseMove = t; mouseMoved = true }
         mouse = point
-        let sinceKey = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
-        let touched = sinceKey < 10 || (mouseMoved && t - lastMouseMove < 3) || point.y > g.loginFadeStart
-        let revealTarget: Double = touched ? 1 : 0
-        reveal += (revealTarget - reveal) * (1 - exp(-dt * (revealTarget > reveal ? 9 : 1.2)))
+        let sinceKey = min(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown),
+                           CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged))
+        // Not the shortcut that locked the Mac.
+        let typed = sinceKey < 45 && sinceKey < t - started - 1
+        if typed, !reportedKey {
+            reportedKey = true
+            report("diag:lockScreen key opens the login")
+        }
+        let near = mouseMoved && t - lastMouseMove < 20 && g.login.zone.contains(point)
+        let opening = typed || near || t < openUntil
+        reveal += ((opening ? 1 : 0) - reveal) * (1 - exp(-dt * (opening ? 14 : 3)))
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        // The clock, top right: the date small above the time.
+        nameLayer.opacity = Float(max(0, 1 - reveal * 1.6))
+        fieldRing.opacity = Float(reveal)
+
+        // The clock, bottom right: the date small above the time.
         let clock = Self.clockFormatter.string(from: now)
         if clock != lastClock {
             lastClock = clock
             let width = g.size.width * 0.4
             dateLayer.string = text(Self.dateFormatter.string(from: now), font(g.dateSize, .semibold),
                                     NSColor.white.withAlphaComponent(0.72))
-            dateLayer.frame = flip(CGRect(x: g.clockRight - width, y: g.top, width: width, height: LockLayout.lh(g.dateSize)))
+            dateLayer.frame = flip(CGRect(x: g.clockRight - width, y: g.clockTop, width: width, height: LockLayout.lh(g.dateSize)))
             clockLayer.string = text(clock, rounded(g.clockSize, .semibold), NSColor.white.withAlphaComponent(0.94))
-            clockLayer.frame = flip(CGRect(x: g.clockRight - width + 2, y: g.top + LockLayout.lh(g.dateSize) - 4 * g.k,
+            clockLayer.frame = flip(CGRect(x: g.clockRight - width + 2, y: g.clockTop + LockLayout.lh(g.dateSize) - 2 * g.k,
                                            width: width, height: LockLayout.lh(g.clockSize)))
         }
 
@@ -1469,10 +1592,18 @@ final class LockStageView: NSView {
         uniforms[U.phase] = Float(engine.phase.truncatingRemainder(dividingBy: 10_000))
         uniforms[U.drive] = Float(drive)
         uniforms[U.hasCover] = model.artwork?.backdrop == nil ? 0 : 1
-        uniforms[U.fadeStart] = Float(g.loginFadeStart * ps)
-        uniforms[U.fadeEnd] = Float(g.loginFadeEnd * ps)
+        // The holes: a hair inside the picture (under its ring), a hair around the field.
+        let login = g.login
+        let holes: [(Int, [CGFloat])] = [
+            (U.avatar, [login.avatar.x, login.avatar.y, LoginSpot.avatarRadius - 0.6]),
+            (U.field, [login.field.midX, login.field.midY, login.field.width / 2 + 0.2, login.field.height / 2 + 0.1]),
+            (U.help, [login.help.x, login.help.y, LoginSpot.helpRadius]),
+            (U.hint, [login.hint.midX, login.hint.midY, login.hint.width / 2, login.hint.height / 2]),
+        ]
+        for (index, values) in holes {
+            for (i, value) in values.enumerated() { uniforms[index + i] = Float(value * ps) }
+        }
         uniforms[U.lyricsX] = g.split ? Float(g.lyricsRect.minX * ps) : 0
-        uniforms[U.idleAlpha] = Float(LockLayout.loginIdleAlpha)
         let palette = model.palette
         for i in 0..<5 {
             var r: CGFloat = 0.5, gr: CGFloat = 0.4, b: CGFloat = 1

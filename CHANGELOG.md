@@ -49,24 +49,26 @@ Speed (iOS first)
   background at launch and when the app comes back.
 
 Mac lock screen (redesigned)
-- **A new design, worked out on mock-ups at every screen size first**: Apple Music's full-screen
-  player. The big cover on the left, with the title, artist, progress and controls right under it,
-  aligned to it; the lyrics alone on the right, large; the clock top right. Without lyrics,
-  everything is centered.
+- **The whole screen, with holes for the login**: the design now covers everything but the exact
+  shapes of macOS's login, measured on photos of the real lock screen — the round profile picture
+  (ringed in white) and the password field. At rest your name is under the picture; the field opens
+  as soon as you type or bring the mouse near it. (If macOS moves them: `lockScreenLoginX` /
+  `lockScreenLoginY` in the app's defaults, in points.)
+- **A new layout around it**: with lyrics, a much bigger cover on the left with the title, progress
+  and controls under it, large lyrics on the right, the clock bottom right on the login's line.
+  Without lyrics, the cover and controls are centered above the login.
 - **Responsive**: every size comes from the screen (one design unit), from a 13" MacBook to a
   5K or ultrawide display — no fixed sizes, and the layout glides to its new place when lyrics
   arrive or another device starts playing.
-- **A calmer, richer backdrop**: the cover dissolved into large fields of color with four soft pools
-  of light in its colors, slowly drifting — no rings, dust or blinking halo. The cover lights the
-  backdrop under it; only songs that hit make it breathe, a little.
+- **A calmer, richer backdrop**: the cover dissolved into large fields of color with soft pools of
+  light in its colors, slowly drifting — no rings, dust or blinking halo. The cover lights the
+  backdrop under it, and so does the login; only songs that hit make it breathe, a little.
 - **Lyrics like Apple Music**: lines further from the one being sung are dimmer and softly out of
-  focus, instrumental breaks show three breathing dots, and the word-by-word effects stay (smooth
+  focus, long lines break into even halves (no word left alone), instrumental breaks show three
+  breathing dots, and the word-by-word effects stay (smooth
   fill for calm songs, punching words for rap).
 - **Plain glyph controls** (no circles), dimmed when the mouse is still but never hidden; the star
   sits at the end of the title row.
-- **The login area**: the backdrop now darkens into the bottom of the screen instead of revealing
-  macOS's wallpaper under a hard edge, and clears completely the moment the mouse moves or a key
-  is pressed.
 
 Server
 - New: `GET /api/me/playlists/recent`, `GET /api/me/playlist-suggestions/{itemId}`; play reports

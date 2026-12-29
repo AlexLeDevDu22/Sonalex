@@ -8,28 +8,29 @@ import Foundation
 //   3. four large soft pools of light in the cover's colors, wandering (they swell a little with
 //      the bass, only as much as the song hits);
 //   4. a dark veil for the text (a bit more under the lyrics), the cover lighting the backdrop
-//      under it, a vignette, a darker bottom where it meets the login, a hint of the beat, grain
+//      under it, a quiet pool of light behind the login, a vignette, a hint of the beat, grain
 //      (no banding in the gradients).
-// The bottom of the screen fades so macOS's login (avatar, password) shows through: partly while
-// nobody touches anything, fully as soon as the mouse moves or a key is pressed. The cover, the
-// text and the lyrics are Core Animation layers on top.
+// It covers the whole screen but for holes in the exact shape of macOS's login: the profile picture
+// (always), the password field, its "?" and the line under it (as soon as a key is pressed or the
+// mouse comes near). The cover, the text and the lyrics are Core Animation layers on top.
 //
 // Uniforms: a flat float array (no struct layout to keep in sync between Swift and Metal):
 //   0,1 drawable size (px) · 2 time (s) · 3 energy · 4…7 bands (bass…treble) · 8 beat (decays)
 //   9 playing (eased 0…1) · 10,11 mouse (px, top-left) · 12 mouse activity · 13 px per point
 //   14…17 cover rect (px: x, y, w, h, top-left) · 18 cover corner radius (px) · 19 login reveal
-//   20 flow phase · 21 drive (0 calm … 1 energetic) · 22 has cover (0/1) · 23 login fade start
-//   (px from the top) · 24…43 palette (5 × rgba) · 44…47 ripple ages (unused) · 48…51 ripple
-//   strengths (unused) · 52 login fade end (px from the top) · 53 lyrics column x (px, 0 = none)
-//   54 how much of the stage stays over the login while idle (0…1)
+//   20 flow phase · 21 drive (0 calm … 1 energetic) · 22 has cover (0/1) · 23 unused · 24…43 palette (5 × rgba) · 44…47 ripple ages (unused) · 48…51 ripple
+//   strengths (unused) · 53 lyrics column x (px, 0 = none) · login holes (px): 56…58 picture
+//   (center, radius) · 59…62 field (center, half size) · 63…65 "?" (center, radius) · 66…69 the
+//   line under the field (center, half size)
 // Texture 0: the blurred cover.
 
 enum LockStageUniform {
-    static let count = 56
+    static let count = 72
     static let resolution = 0, time = 2, energy = 3, bands = 4, beat = 8, playing = 9, mouse = 10
     static let mouseActive = 12, pointScale = 13, cover = 14, coverRadius = 18, reveal = 19, phase = 20
-    static let drive = 21, hasCover = 22, fadeStart = 23, palette = 24, rippleAges = 44
-    static let rippleStrengths = 48, fadeEnd = 52, lyricsX = 53, idleAlpha = 54
+    static let drive = 21, hasCover = 22, palette = 24, rippleAges = 44
+    static let rippleStrengths = 48, lyricsX = 53
+    static let avatar = 56, field = 59, help = 63, hint = 66
 }
 
 let lockStageShaderSource = """
@@ -120,10 +121,7 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float phase = u[20];
     float drive = u[21];
     float hasCover = u[22];
-    float fadeStart = u[23];
-    float fadeEnd = u[52];
     float lyricsX = u[53];
-    float idleAlpha = u[54];
     float flow = phase * 0.04;
 
     // 1. A deep base: the cover's average color, darkened.
@@ -139,22 +137,22 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float2 warp = float2(fbm(q * 3.0 + flow * 0.5), fbm(q * 3.0 - flow * 0.4 + 5.2)) - 0.5;
     float3 field = artAt(art, smp, u, q + 0.5 + warp * 0.05, hasCover);
     float lum = dot(field, float3(0.299, 0.587, 0.114));
-    field = max(mix(float3(lum), field, 1.35), float3(0.0));
+    field = max(mix(float3(lum), field, 1.7), float3(0.0));
     col = col * 0.15 + field * 0.85;
 
     // 3. Four soft pools of light in the cover's colors, wandering (screen blend).
-    float2 spots[4] = { float2(0.22, 0.30), float2(0.78, 0.22), float2(0.65, 0.78), float2(0.15, 0.85) };
+    float2 spots[4] = { float2(0.22, 0.30), float2(0.78, 0.22), float2(0.70, 0.80), float2(0.15, 0.85) };
     float radii[4] = { 0.55, 0.50, 0.60, 0.45 };
     for (int i = 0; i < 4; i++) {
         float fi = float(i);
         float2 p = spots[i] + 0.06 * float2(sin(flow * (0.6 + fi * 0.13) + fi * 1.7), cos(flow * (0.5 + fi * 0.11) + fi * 2.3));
         float radius = radii[i] * res.y * (1.0 + bass * 0.06 * drive);
-        float a = clamp(1.0 - length(frag - p * res) / radius, 0.0, 1.0) * 0.38;
+        float a = clamp(1.0 - length(frag - p * res) / radius, 0.0, 1.0) * 0.46;
         col = 1.0 - (1.0 - col) * (1.0 - colorAt(u, i) * a);
     }
 
     // 4. A dark veil for the text, a little more under the lyrics.
-    col *= 0.62;
+    col *= 0.60;
     if (lyricsX > 0.0) {
         float from = lyricsX - 200.0 * ps;
         float side = clamp((frag.x - from) / max(res.x - from, 1.0), 0.0, 1.0);
@@ -167,18 +165,29 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float3 lift = colorAt(u, 0) * glow * 0.22 * (1.0 + bass * 0.4 * drive);
     col = 1.0 - (1.0 - col) * (1.0 - lift);
 
-    // Vignette, a darker bottom where it meets the login, a hint of the beat, grain.
-    float vd = length(frag - res * float2(0.5, 0.45));
+    // A quiet pool of light behind the login.
+    float2 avatar = float2(u[56], u[57]);
+    float2 toLogin = (frag - avatar - float2(0.0, 25.0 * ps)) / float2(1.5, 1.0);
+    float halo = smoothstep(0.0, 1.0, 1.0 - length(toLogin) / (150.0 * ps)) * 0.16;
+    col = 1.0 - (1.0 - col) * (1.0 - colorAt(u, 0) * halo);
+
+    // Vignette, a hint of the beat, grain.
+    float vd = length(frag - res * 0.5);
     float reach = max(res.x, res.y) * 0.8;
     col *= 1.0 - clamp((vd - res.y * 0.3) / max(reach - res.y * 0.3, 1.0), 0.0, 1.0) * 0.45;
-    float low = fadeStart - res.y * 0.07;
-    col *= 1.0 - clamp((frag.y - low) / max(res.y - low, 1.0), 0.0, 1.0) * 0.45;
     col *= 1.0 + beat * 0.05 * drive + energy * 0.04;
     col += (hash21(frag + fract(t * 7.0) * 100.0) - 0.5) * (1.5 / 255.0);
 
-    // The login area at the bottom shows through: partly while idle, fully once touched.
-    float fade = smoothstep(fadeStart, fadeEnd, frag.y);
-    float alpha = 1.0 - fade * (1.0 - mix(idleAlpha, 0.04, reveal));
+    // The login shows through, in its own shape.
+    float picture = clamp(0.5 - (length(frag - avatar) - u[58]), 0.0, 1.0);
+    float2 fieldHalf = float2(u[61], u[62]);
+    float fieldHole = clamp(0.5 - sdRoundRect(frag - float2(u[59], u[60]), fieldHalf, fieldHalf.y), 0.0, 1.0);
+    float help = clamp(0.5 - (length(frag - float2(u[63], u[64])) - u[65]), 0.0, 1.0);
+    float2 hintHalf = float2(u[68], u[69]);
+    float hintD = sdRoundRect(frag - float2(u[66], u[67]), hintHalf, hintHalf.y);
+    float hint = (1.0 - smoothstep(-4.0 * ps, 4.0 * ps, hintD)) * 0.65;
+    float hole = max(picture, max(max(fieldHole, help), hint) * reveal);
+    float alpha = 1.0 - hole;
     return float4(clamp(col, float3(0.0), float3(1.0)) * alpha, alpha);
 }
 """
