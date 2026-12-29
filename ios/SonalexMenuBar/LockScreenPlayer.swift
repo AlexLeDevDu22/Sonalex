@@ -356,6 +356,8 @@ struct LockLayout: Equatable {
     let login: LoginSpot
     /// Cover on the left, lyrics on the right.
     let split: Bool
+    /// The playlist's name under the artist.
+    let playlist: Bool
     /// "Playing on …" under the artist.
     let remote: Bool
     /// The devices to play on, under the controls.
@@ -369,6 +371,7 @@ struct LockLayout: Equatable {
     let clockTop: CGFloat
     let titleSize: CGFloat
     let artistSize: CGFloat
+    let playlistSize: CGFloat
     let badgeSize: CGFloat
     let timeSize: CGFloat
     let lyricSize: CGFloat
@@ -378,8 +381,9 @@ struct LockLayout: Equatable {
     /// The height a line of text of this size takes.
     static func lh(_ size: CGFloat) -> CGFloat { ceil(size * 1.22) + 2 }
 
-    init(size: CGSize, lyrics: Bool, remote: Bool, devices: Bool) {
+    init(size: CGSize, lyrics: Bool, playlist: Bool, remote: Bool, devices: Bool) {
         self.size = size
+        self.playlist = playlist
         self.remote = remote
         self.devices = devices
         let login = LoginSpot(size: size)
@@ -398,6 +402,7 @@ struct LockLayout: Equatable {
         self.split = split
         titleSize = 30 * k
         artistSize = 22 * k
+        playlistSize = 15 * k
         badgeSize = 11.5 * k
         timeSize = 12 * k
         lyricSize = min(max(contentHeight * 0.058, 28), 68)
@@ -406,6 +411,7 @@ struct LockLayout: Equatable {
 
         let lh = Self.lh
         var info = 28 * k + lh(titleSize) + 2 * k + lh(artistSize)
+        if playlist { info += 6 * k + lh(playlistSize) }
         if remote { info += 6 * k + lh(badgeSize) }
         info += 24 * k + 5 * k + 9 * k + lh(timeSize) + 14 * k + 58 * k
         if devices { info += 14 * k + 30 * k }
@@ -432,8 +438,10 @@ struct LockLayout: Equatable {
     // The block under the cover, top to bottom.
     var titleY: CGFloat { coverRect.maxY + 28 * k }
     var artistY: CGFloat { titleY + Self.lh(titleSize) + 2 * k }
-    var badgeY: CGFloat { artistY + Self.lh(artistSize) + 6 * k }
-    var progressY: CGFloat { (remote ? badgeY + Self.lh(badgeSize) : artistY + Self.lh(artistSize)) + 24 * k }
+    var playlistY: CGFloat { artistY + Self.lh(artistSize) + 6 * k }
+    private var textBottom: CGFloat { playlist ? playlistY + Self.lh(playlistSize) : artistY + Self.lh(artistSize) }
+    var badgeY: CGFloat { textBottom + 6 * k }
+    var progressY: CGFloat { (remote ? badgeY + Self.lh(badgeSize) : textBottom) + 24 * k }
     var timesY: CGFloat { progressY + 14 * k }
     /// The transport row (58k tall).
     var transportY: CGFloat { timesY + Self.lh(timeSize) + 14 * k }
@@ -878,6 +886,8 @@ final class LockStageView: NSView {
     private let titleLayer = CATextLayer()
     private let artistLayer = CATextLayer()
     private let badgeLayer = CATextLayer()
+    private let playlistLayer = CATextLayer()
+    private let playlistIcon = CALayer()
 
     private let lyricsContainer = CALayer()
     private let lyricsStack = CALayer()
@@ -932,7 +942,7 @@ final class LockStageView: NSView {
 
     init(model: MenuBarModel, screen: NSScreen, report: @escaping (String) -> Void) {
         self.model = model
-        self.geo = LockLayout(size: screen.frame.size, lyrics: !model.lyrics.isEmpty,
+        self.geo = LockLayout(size: screen.frame.size, lyrics: !model.lyrics.isEmpty, playlist: !model.playlist.isEmpty,
                               remote: model.remoteDevice != nil, devices: model.devices.count > 1)
         self.scale = screen.backingScaleFactor
         self.screenFrame = screen.frame
@@ -1063,6 +1073,9 @@ final class LockStageView: NSView {
         textLayer(titleLayer)
         textLayer(artistLayer)
         textLayer(badgeLayer, shadow: false)
+        textLayer(playlistLayer, shadow: false)
+        playlistIcon.contentsGravity = .resizeAspect
+        root.addSublayer(playlistIcon)
 
         // Lyrics: a stack that slides, faded at the top and bottom of its area.
         lyricsContainer.masksToBounds = true
@@ -1091,7 +1104,7 @@ final class LockStageView: NSView {
             songId = model.id
             model.engine.newSong(at: CACurrentMediaTime())
         }
-        let next = LockLayout(size: geo.size, lyrics: !model.lyrics.isEmpty,
+        let next = LockLayout(size: geo.size, lyrics: !model.lyrics.isEmpty, playlist: !model.playlist.isEmpty,
                               remote: model.remoteDevice != nil, devices: model.devices.count > 1)
         let moved = next != geo
         geo = next
@@ -1162,6 +1175,24 @@ final class LockStageView: NSView {
         titleLayer.frame = flip(CGRect(x: textX, y: g.titleY, width: textWidth, height: LockLayout.lh(g.titleSize)))
         artistLayer.string = text(model.artist, font(g.artistSize, .medium), NSColor.white.withAlphaComponent(0.62))
         artistLayer.frame = flip(CGRect(x: textX, y: g.artistY, width: textWidth, height: LockLayout.lh(g.artistSize)))
+        // The playlist: its icon and its name, together (centered together without lyrics).
+        playlistLayer.isHidden = !g.playlist
+        playlistIcon.isHidden = !g.playlist
+        if g.playlist {
+            let color = NSColor.white.withAlphaComponent(0.55)
+            let name = text(model.playlist, font(g.playlistSize, .medium), color)
+            let icon = g.playlistSize * 1.1
+            let gap = 6 * k
+            let height = LockLayout.lh(g.playlistSize)
+            let width = min(ceil(name.size().width) + 2, max(0, textWidth - icon - gap))
+            let x = g.split ? textX : textX + (textWidth - icon - gap - width) / 2
+            playlistIcon.contentsScale = scale
+            playlistIcon.contents = tinted(symbol("music.note.list", size: g.playlistSize, weight: .medium), color)
+            playlistIcon.frame = flip(CGRect(x: x, y: g.playlistY + (height - icon) / 2, width: icon, height: icon))
+            playlistLayer.alignmentMode = .left
+            playlistLayer.string = name
+            playlistLayer.frame = flip(CGRect(x: x + icon + gap, y: g.playlistY, width: width, height: height))
+        }
         if let remote = model.remoteDevice {
             badgeLayer.isHidden = false
             badgeLayer.string = text("PLAYING ON \(remote.name.uppercased())", font(g.badgeSize, .heavy), accent, kern: 1.2 * k)

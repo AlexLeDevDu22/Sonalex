@@ -277,8 +277,8 @@ fun OnlinePlaylistScreen(playlistId: String, name: String) {
                 Text(page?.playlist?.name ?: name, style = Type.title2.bold(), textAlign = TextAlign.Center)
                 Text(listOfNotNull("Playlist", page?.playlist?.owner).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.title3,
                     color = Theme.colors.secondaryLabel)
-                PlayShuffleButtons({ page?.let { player.play(it.tracks.map { t -> t.item }, shuffle = false, source = it.playlist.name) } },
-                    { page?.let { player.play(it.tracks.map { t -> t.item }, shuffle = true, source = it.playlist.name) } },
+                PlayShuffleButtons({ page?.let { player.play(it.tracks.map { t -> t.item }, shuffle = false, source = it.playlist.name, sourceId = "onlinePlaylist:$playlistId") } },
+                    { page?.let { player.play(it.tracks.map { t -> t.item }, shuffle = true, source = it.playlist.name, sourceId = "onlinePlaylist:$playlistId") } },
                     Modifier.padding(top = 16.dp), ready = page != null)
             }
         }
@@ -286,7 +286,7 @@ fun OnlinePlaylistScreen(playlistId: String, name: String) {
             page != null -> {
                 val items = page.tracks.map { it.item }
                 itemsIndexed(items, key = { i, t -> "${t.id}-$i" }) { i, item ->
-                    TrackRow(item, showDownloaded = true, dividerStart = 80.dp) { player.play(items, startAt = i, source = page.playlist.name) }
+                    TrackRow(item, showDownloaded = true, dividerStart = 80.dp) { player.play(items, startAt = i, source = page.playlist.name, sourceId = "onlinePlaylist:$playlistId") }
                 }
                 item("footer") {
                     Text("${Format.songCount(items.size)}, ${Format.totalDuration(items.sumOf { it.duration })}", style = Type.footnote,

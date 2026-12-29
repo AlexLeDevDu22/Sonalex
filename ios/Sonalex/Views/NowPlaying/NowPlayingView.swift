@@ -64,7 +64,7 @@ struct NowPlayingView: View {
             ZStack {
                 NowPlayingBackground(palette: palette)
                 // The sound itself; fainter behind the lyrics and the queue.
-                SoundWaves(palette: palette, playing: player.isPlaying)
+                SoundWaves(palette: palette, playing: player.isPlaying, artwork: mode == .artwork)
                     .opacity(mode == .artwork ? 1 : 0.6)
                 AmbientGlowOverlay()
             }
@@ -128,7 +128,15 @@ struct NowPlayingView: View {
     // MARK: Artwork
 
     private func bigArtwork(_ track: Item?, geo: GeometryProxy) -> some View {
-        bigArtwork(track, side: min(geo.size.width - 56, geo.size.height * 0.42))
+        // A little smaller than the screen's width: the sound glows around it.
+        let side = min(geo.size.width - 84, geo.size.height * 0.40)
+        return bigArtwork(track, side: side)
+            .background {
+                SoundAura(palette: palette, playing: player.isPlaying, side: side)
+                    .scaleEffect(player.isPlaying ? 1 : 0.78)
+                    .opacity(player.isPlaying ? 1 : 0)
+                    .animation(.spring(response: 0.55, dampingFraction: 0.62), value: player.isPlaying)
+            }
     }
 
     private func bigArtwork(_ track: Item?, side: CGFloat) -> some View {

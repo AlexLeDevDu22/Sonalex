@@ -101,7 +101,7 @@ final class NowPlayingExport {
         let signature = "\(track?.id ?? "")|\(isPlaying)|\(Int(elapsed))|\(Int(duration))|"
             + "\(connect.activeId ?? "")|\(connect.devices.map { "\($0.id):\($0.name):\($0.volume ?? -1)" }.joined(separator: ","))"
             + "|\(PlayerManager.shared.volume)|\(PlayerManager.shared.shuffle)|\(PlayerManager.shared.repeatMode)"
-            + "|\(track.map { FavoritesStore.shared.isFavorite($0) } ?? false)"
+            + "|\(track.map { FavoritesStore.shared.isFavorite($0) } ?? false)|\(PlayerManager.shared.playlistName ?? "")"
         guard signature != lastWritten else { return }
         lastWritten = signature
         MenuBarController.shared.update(track: track, isPlaying: isPlaying, elapsed: elapsed, duration: duration)
@@ -242,6 +242,7 @@ final class MenuBarController {
             "title": track?.title ?? "",
             "artist": track?.artistLine ?? "",
             "album": track?.album ?? "",
+            "playlist": player.playlistName ?? "",
             // Big enough for the lock screen player (the menu bar popover scales it down).
             "artworkURL": JellyfinClient.shared.artURL(track, points: 600)?.absoluteString ?? "",
             "isPlaying": isPlaying,

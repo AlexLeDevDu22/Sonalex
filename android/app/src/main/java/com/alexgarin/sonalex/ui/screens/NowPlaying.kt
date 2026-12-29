@@ -115,6 +115,7 @@ import com.alexgarin.sonalex.player.MomentFavorite
 import com.alexgarin.sonalex.player.PlayerManager
 import com.alexgarin.sonalex.player.QueueEntry
 import com.alexgarin.sonalex.player.RepeatMode
+import com.alexgarin.sonalex.player.SoundLevels
 import com.alexgarin.sonalex.ui.Accent
 import com.alexgarin.sonalex.ui.AppRouter
 import com.alexgarin.sonalex.ui.ArtworkPalette
@@ -209,9 +210,12 @@ private fun NowPlayingScreen() {
             .background(Color.Black),
     ) {
         NowPlayingBackground(palette)
-        // The sound itself; fainter behind the lyrics and the queue.
-        val waves by animateFloatAsState(if (mode == Mode.ARTWORK) 1f else 0.6f, tween(300), label = "waves")
-        SoundWaves(palette, player.isPlaying, Modifier.fillMaxSize().graphicsLayer { alpha = waves })
+        // The sound itself: around the big cover, else low waves under the lyrics and the queue.
+        DisposableEffect(Unit) {
+            SoundLevels.shown = true
+            onDispose { SoundLevels.shown = false }
+        }
+        if (mode != Mode.ARTWORK) SoundWaves(palette, player.isPlaying, Modifier.fillMaxSize().graphicsLayer { alpha = 0.6f })
         Column(Modifier.fillMaxSize().padding(top = top, bottom = bottom.coerceAtLeast(12.dp) + 4.dp).padding(horizontal = 28.dp)) {
             // Grabber.
             Box(Modifier.fillMaxWidth().height(24.dp).then(dragToDismiss).pointerInput(Unit) { detectTapGestures { player.showNowPlaying = false } },
@@ -220,7 +224,10 @@ private fun NowPlayingScreen() {
             }
             if (mode == Mode.ARTWORK) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(dragToDismiss), contentAlignment = Alignment.Center) {
-                    val side = minOf(maxWidth, maxHeight * 0.95f)
+                    // A little smaller than the space: the sound glows around it.
+                    val side = minOf(maxWidth - 28.dp, maxHeight * 0.86f)
+                    val rest by animateFloatAsState(if (player.isPlaying) 1f else 0.78f, spring(dampingRatio = 0.62f, stiffness = 180f), label = "aura")
+                    SoundAura(palette, player.isPlaying, Modifier.size(side).graphicsLayer { scaleX = rest; scaleY = rest; alpha = ((rest - 0.78f) / 0.22f).coerceIn(0f, 1f) })
                     BigArtwork(track, side)
                 }
                 TitleRow(track)

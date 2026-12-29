@@ -112,7 +112,7 @@ float waveAt(constant float *u, float x, int r, float phase) {
     float place = 0.5 - 0.5 * cos(turn * 6.2831853);
     float level = spectrumAt(u, place * 0.86);
     float sway = 0.5 + 0.5 * sin(x * (5.0 + 2.0 * fr) + phase * (0.35 + 0.1 * fr) + fr * 2.1);
-    return 0.030 + 0.018 * sway + level * (0.30 - 0.055 * fr) * (0.82 + 0.18 * sway);
+    return 0.030 + 0.018 * sway + level * (0.46 - 0.075 * fr) * (0.82 + 0.18 * sway);
 }
 
 float sdRoundRect(float2 p, float2 halfSize, float r) {
@@ -201,7 +201,7 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float nearLogin = exp(-pow((frag.x - avatar.x) / (190.0 * ps), 2.0));
     for (int r = 0; r < 3; r++) {
         float fr = float(r);
-        float crest = waveAt(u, px, r, phase) * (0.60 + 0.40 * drive) * (1.0 - 0.45 * nearLogin);
+        float crest = waveAt(u, px, r, phase) * (0.60 + 0.40 * drive) * (1.0 - 0.62 * nearLogin);
         float d = crest - up;
         float3 tint = colorAt(u, r == 0 ? 2 : (r == 1 ? 1 : 0));
         tint = mix(tint, float3(1.0), 0.05 + 0.05 * fr);

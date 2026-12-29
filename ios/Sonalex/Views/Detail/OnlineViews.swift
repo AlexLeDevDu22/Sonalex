@@ -332,7 +332,7 @@ struct OnlinePlaylistView: View {
                 let items = page.tracks.map(\.item)
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                     TrackRow(track: item, showDownloaded: true) {
-                        player.play(items, startAt: i, source: page.playlist.name)
+                        player.play(items, startAt: i, source: page.playlist.name, sourceId: "onlinePlaylist:\(playlistId)")
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 12))
                 }
@@ -364,6 +364,6 @@ struct OnlinePlaylistView: View {
 
     private func playAll(shuffle: Bool) {
         guard let page else { return }
-        player.play(page.tracks.map(\.item), shuffle: shuffle, source: page.playlist.name)
+        player.play(page.tracks.map(\.item), shuffle: shuffle, source: page.playlist.name, sourceId: "onlinePlaylist:\(playlistId)")
     }
 }

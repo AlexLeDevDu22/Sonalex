@@ -3,7 +3,6 @@ package com.alexgarin.sonalex.ui.screens
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -27,6 +26,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -36,34 +36,72 @@ import kotlin.math.sin
  */
 @Composable
 fun SoundWaves(palette: ArtworkPalette, playing: Boolean, modifier: Modifier = Modifier) {
+    val motion = rememberWaveMotion(palette, playing)
+    Canvas(modifier) {
+        if (motion.frame >= 0) for (r in 0 until 3) wave(motion, r)
+    }
+}
+
+/**
+ * Around the big cover: three thin veils of light that swell with the spectrum, the bass wandering
+ * around it (waves would be squeezed into peaks by a phone's width). Drawn past its own bounds.
+ */
+@Composable
+fun SoundAura(palette: ArtworkPalette, playing: Boolean, modifier: Modifier = Modifier) {
+    val motion = rememberWaveMotion(palette, playing)
+    Canvas(modifier) {
+        if (motion.frame >= 0) for (r in 0 until 3) veil(motion, r)
+    }
+}
+
+@Composable
+private fun rememberWaveMotion(palette: ArtworkPalette, playing: Boolean): WaveMotion {
     val motion = remember { WaveMotion() }
     val isPlaying by rememberUpdatedState(playing)
     val tints by rememberUpdatedState(remember(palette) { tints(palette) })
-    var frame by remember { mutableLongStateOf(0L) }
-    DisposableEffect(Unit) {
-        SoundLevels.shown = true
-        onDispose { SoundLevels.shown = false }
+    LaunchedEffect(Unit) { while (true) withInfiniteAnimationFrameMillis { motion.step(it, isPlaying, tints) } }
+    return motion
+}
+
+private fun DrawScope.veil(motion: WaveMotion, r: Int) {
+    val steps = 120
+    val half = size.width / 2
+    val room = 110.dp.toPx()
+    val path = motion.crests[r].apply { rewind() }
+    for (i in 0 until steps) {
+        val angle = i / steps.toFloat() * 2 * PI.toFloat()
+        val c = cos(angle)
+        val s = sin(angle)
+        // The cover's own shape (a square with soft corners), pushed outwards by the sound.
+        val corner = (abs(c).pow(12) + abs(s).pow(12)).pow(1f / 12)
+        val radius = half / corner + motion.push(angle, r) * room
+        val x = center.x + c * radius
+        val y = center.y + s * radius
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
-    LaunchedEffect(Unit) {
-        while (true) withInfiniteAnimationFrameMillis {
-            motion.step(it, isPlaying, tints)
-            frame = it
-        }
-    }
-    Canvas(modifier) {
-        if (frame >= 0) for (r in 0 until 3) wave(motion, r)
-    }
+    path.close()
+    val tint = motion.colors[r]
+    val reach = half + room
+    drawPath(
+        path,
+        Brush.radialGradient(half * 0.96f / reach to tint.copy(alpha = 0.26f), 1f to tint.copy(alpha = 0.08f), center = center, radius = reach),
+        blendMode = BlendMode.Screen,
+    )
+    drawPath(path, tint.copy(alpha = 0.10f), style = Stroke(5.dp.toPx(), join = StrokeJoin.Round), blendMode = BlendMode.Screen)
+    drawPath(path, tint.copy(alpha = 0.50f), style = Stroke(1.4.dp.toPx(), join = StrokeJoin.Round), blendMode = BlendMode.Screen)
 }
 
 private fun DrawScope.wave(motion: WaveMotion, r: Int) {
     val steps = 72
-    // A narrow screen shows a shorter stretch: wide swells, not peaks.
-    val span = if (size.width > size.height) 1f else 0.62f
+    // A narrow screen shows a short stretch: one low wide swell, not peaks.
+    val wide = size.width > size.height
+    val span = if (wide) 1f else 0.34f
+    val reach = if (wide) 1.3f else 0.6f
     val crest = motion.crests[r].apply { rewind() }
     var top = size.height
     for (i in 0..steps) {
         val x = i / steps.toFloat()
-        val y = size.height * (1 - motion.height(x, r, span))
+        val y = size.height * (1 - motion.height(x, r, span, reach))
         if (y < top) top = y
         if (i == 0) crest.moveTo(0f, y) else crest.lineTo(size.width * x, y)
     }
@@ -104,6 +142,9 @@ private fun tints(palette: ArtworkPalette): List<Color> = listOf(2, 6, 4).map { 
 
 /** The waves' state from one frame to the next: eased levels, drift and colors. */
 private class WaveMotion {
+    /** The last frame computed: reading it redraws. */
+    var frame by mutableLongStateOf(0L)
+        private set
     val crests = List(3) { Path() }
     val bodies = List(3) { Path() }
     var colors = List(3) { Color.Gray }
@@ -141,18 +182,30 @@ private class WaveMotion {
         energy += (levels.average().toFloat() - energy) * (1 - exp(-4 * dt))
         phase += dt * (0.4f + energy * 1.2f)
         colors = colors.mapIndexed { i, c -> lerp(c, tints[i], 1 - exp(-3 * dt)) }
+        frame = ms
+    }
+
+    /**
+     * How far (0…1) the aura goes past the cover in a direction: two swells of bass facing each
+     * other, turning slowly, the highs between them.
+     */
+    fun push(angle: Float, r: Int): Float {
+        val drift = phase * (0.10f + 0.04f * r) * (if (r == 1) -1 else 1)
+        val place = 0.5f - 0.5f * cos(2 * angle + 2.1f * r + drift)
+        val sway = 0.5f + 0.5f * sin(3 * angle + phase * 0.4f + r * 2.1f)
+        return 0.04f + 0.04f * sway + spectrum(place * 0.8f) * (0.85f - 0.15f * r)
     }
 
     /**
      * Height (0…1 of the view) of a wave at [x]: the bass makes the big swell, which wanders along
      * the edge, the highs the ripples on its sides.
      */
-    fun height(x: Float, r: Int, span: Float): Float {
+    fun height(x: Float, r: Int, span: Float, reach: Float): Float {
         val turn = x * span * (0.85f + 0.22f * r) + 0.31f * r + phase * (0.013f + 0.006f * r) * (if (r == 1) -1 else 1)
         val place = 0.5f - 0.5f * cos(turn * 2 * PI.toFloat())
         val level = spectrum(place * 0.86f)
         val sway = 0.5f + 0.5f * sin(x * (5 + 2 * r) + phase * (0.35f + 0.1f * r) + r * 2.1f)
-        return 0.030f + 0.018f * sway + level * (0.34f - 0.06f * r) * (0.82f + 0.18f * sway)
+        return 0.030f + 0.018f * sway + reach * level * (0.34f - 0.06f * r) * (0.82f + 0.18f * sway)
     }
 
     private fun spectrum(x: Float): Float {

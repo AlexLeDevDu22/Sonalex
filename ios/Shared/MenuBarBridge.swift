@@ -9,7 +9,7 @@ public protocol MenuBarBridge: NSObjectProtocol {
     /// app), transfer?device=<id> (play on that device), or a whole sonalex:// link (taken by the
     /// plug-in so that it doesn't open a window).
     func start(_ handler: @escaping (String) -> Void)
-    /// id, title, artist, album, artworkURL (String), isPlaying, shuffle, isFavorite (Bool),
+    /// id, title, artist, album, artworkURL, playlist (String; "" when it isn't from a playlist), isPlaying, shuffle, isFavorite (Bool),
     /// repeat ("off" | "all" | "one"), elapsed, duration (Double, s), volume (0…1, of the device that
     /// plays), genres ([String]), lyricsId + lyrics ([[t (s), x (text)]], synced lines),
     /// devices ([[id, name, kind (String), isPlaying, isThisDevice (Bool)]]).

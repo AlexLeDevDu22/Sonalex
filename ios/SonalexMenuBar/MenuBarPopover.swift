@@ -82,6 +82,8 @@ final class MenuBarModel {
     private(set) var title = ""
     private(set) var artist = ""
     private(set) var album = ""
+    /// The playlist the song comes from ("" when none).
+    private(set) var playlist = ""
     private(set) var isPlaying = false
     private(set) var duration: Double = 0
     private(set) var shuffle = false
@@ -125,6 +127,7 @@ final class MenuBarModel {
         title = info["title"] as? String ?? ""
         artist = info["artist"] as? String ?? ""
         album = info["album"] as? String ?? ""
+        playlist = info["playlist"] as? String ?? ""
         isPlaying = info["isPlaying"] as? Bool ?? false
         duration = info["duration"] as? Double ?? 0
         elapsed = info["elapsed"] as? Double ?? 0

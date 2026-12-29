@@ -385,6 +385,13 @@ final class PlayerManager {
         guard let sourceId, current != nil else { return false }
         return sourceId == item.playbackSourceId || (item.isArtist && sourceId == "station:\(item.id)")
     }
+    /// The playlist the current song comes from (yours, an online one, a mix of the app); nil for an
+    /// album, an artist, a search… and for a song queued by hand.
+    var playlistName: String? {
+        guard let sourceId, let sourceName, let entry = currentEntry, !entry.manual,
+              ["playlist:", "onlinePlaylist:", "mix:"].contains(where: { sourceId.hasPrefix($0) }) else { return nil }
+        return sourceName
+    }
     var currentEntry: QueueEntry? { queue.indices.contains(index) ? queue[index] : nil }
     var upcoming: [QueueEntry] { queue.indices.contains(index) ? Array(queue[(index + 1)...]) : [] }
     /// Songs the user queued by hand ("Play Next" / "Add to Queue"): they play before the automatic
