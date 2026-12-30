@@ -224,8 +224,8 @@ private fun NowPlayingScreen() {
             }
             if (mode == Mode.ARTWORK) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(dragToDismiss), contentAlignment = Alignment.Center) {
-                    // A little smaller than the space: the sound glows around it.
-                    val side = minOf(maxWidth - 28.dp, maxHeight * 0.86f)
+                    // Smaller than the space: the cover bursts out of its frame with the sound.
+                    val side = minOf(maxWidth - 60.dp, maxHeight * 0.74f)
                     val rest by animateFloatAsState(if (player.isPlaying) 1f else 0.78f, spring(dampingRatio = 0.62f, stiffness = 180f), label = "aura")
                     SoundAura(palette, player.isPlaying, Modifier.size(side).graphicsLayer { scaleX = rest; scaleY = rest; alpha = ((rest - 0.78f) / 0.22f).coerceIn(0f, 1f) })
                     BigArtwork(track, side)
@@ -280,7 +280,8 @@ private fun NowPlayingBackground(palette: ArtworkPalette) {
 private fun BigArtwork(track: Item?, side: Dp) {
     val player = PlayerManager
     val scale by animateFloatAsState(if (player.isPlaying) 1f else 0.78f, spring(dampingRatio = 0.62f, stiffness = 180f), label = "art")
-    val elevation by animateDpAsState(if (player.isPlaying) 30.dp else 14.dp, label = "shadow")
+    val elevation by animateDpAsState(// No shadow while playing: it would cut the cover from its own edges.
+        if (player.isPlaying) 0.dp else 14.dp, label = "shadow")
     var dragX by remember { mutableFloatStateOf(0f) }
     Box(
         Modifier
@@ -296,7 +297,7 @@ private fun BigArtwork(track: Item?, side: Dp) {
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(track, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "cover") { t ->
-            ItemArtwork(t, 360f, Modifier.fillMaxSize(), cornerRadius = 12.dp)
+            ItemArtwork(t, 360f, Modifier.fillMaxSize(), cornerRadius = 12.dp, border = false)
         }
         AnimatedVisibility(player.isBuffering, enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {

@@ -27,7 +27,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,7 +98,7 @@ fun Artwork(
 
 /** Artwork of any item; songs use their album cover. */
 @Composable
-fun ItemArtwork(item: Item?, points: Float, modifier: Modifier = Modifier, cornerRadius: Dp = 8.dp, circle: Boolean = false) {
+fun ItemArtwork(item: Item?, points: Float, modifier: Modifier = Modifier, cornerRadius: Dp = 8.dp, circle: Boolean = false, border: Boolean = true) {
     Artwork(
         url = JellyfinClient.artUrl(item, points),
         modifier = modifier,
@@ -110,13 +112,22 @@ fun ItemArtwork(item: Item?, points: Float, modifier: Modifier = Modifier, corne
         },
         artistName = if (item?.isArtist == true) item.name else null,
         points = points,
+        border = border,
     )
 }
 
 /** 3×3 colors sampled from the artwork: the animated background behind Now Playing. */
 @Immutable
-data class ArtworkPalette(val colors: List<Color>, val average: Color) {
+data class ArtworkPalette(
+    val colors: List<Color>,
+    val average: Color,
+    /** The cover at the center (half the width), its edge pixels stretched outwards all around. */
+    val spread: ImageBitmap? = null,
+    /** The cover's bottom edge, left to right, bright enough to glow. */
+    val rim: List<Color> = List(RIM) { Color(0.6f, 0.6f, 0.6f) },
+) {
     companion object {
+        const val RIM = 8
         val fallback = ArtworkPalette(List(9) { Color(0.22f, 0.22f, 0.22f) }, Color(0.22f, 0.22f, 0.22f))
 
         suspend fun load(context: Context, url: String?): ArtworkPalette {
@@ -146,7 +157,67 @@ data class ArtworkPalette(val colors: List<Color>, val average: Color) {
                 colors += Color(r.coerceIn(0.0, 1.0).toFloat(), g.coerceIn(0.0, 1.0).toFloat(), b.coerceIn(0.0, 1.0).toFloat())
             }
             val avg = Color((sr / 9 * 0.8).toFloat(), (sg / 9 * 0.8).toFloat(), (sb / 9 * 0.8).toFloat())
-            return ArtworkPalette(colors, avg)
+            val square = pixels(source)
+            return ArtworkPalette(colors, avg, spread(square), rim(square))
+        }
+
+        private const val SIDE = 64
+
+        /** The cover as SIDE × SIDE pixels, cropped like on screen. */
+        private fun pixels(source: Bitmap): IntArray {
+            val s = min(source.width, source.height)
+            val crop = Bitmap.createBitmap(source, (source.width - s) / 2, (source.height - s) / 2, s, s)
+            return IntArray(SIDE * SIDE).also { Bitmap.createScaledBitmap(crop, SIDE, SIDE, true).getPixels(it, 0, SIDE, 0, 0, SIDE, SIDE) }
+        }
+
+        /** Same as iOS's `ArtworkPalette.spread`. */
+        private fun spread(px: IntArray): ImageBitmap {
+            val n = SIDE
+            val m = n / 2
+            val total = n + 2 * m
+            fun channel(p: Int, c: Int) = ((p shr (16 - 8 * c)) and 0xff) / 255f
+            val mean = FloatArray(3) { c -> px.fold(0f) { a, p -> a + channel(p, c) } / px.size }
+            val top = max(mean.max(), 0.02f)
+            val out = IntArray(total * total)
+            val a = FloatArray(3)
+            val b = FloatArray(3)
+            for (y in 0 until total) for (x in 0 until total) {
+                val sx = (x - m).coerceIn(0, n - 1)
+                val sy = (y - m).coerceIn(0, n - 1)
+                val dx = abs(x - m - sx).toFloat()
+                val dy = abs(y - m - sy).toFloat()
+                if (dx == 0f && dy == 0f) { out[y * total + x] = px[sy * n + sx]; continue }
+                // The further out, the softer along the edge: no streaks.
+                val far = kotlin.math.hypot(dx, dy) / m
+                val w = (far * m * 0.35f).toInt()
+                a.fill(0f); b.fill(0f)
+                for (k in -w..w) {
+                    val p = px[(sy + k).coerceIn(0, n - 1) * n + sx]
+                    val q = px[sy * n + (sx + k).coerceIn(0, n - 1)]
+                    for (c in 0 until 3) { a[c] += channel(p, c); b[c] += channel(q, c) }
+                }
+                val side = dx / (dx + dy)
+                for (c in 0 until 3) a[c] = (a[c] * side + b[c] * (1 - side)) / (2 * w + 1)
+                // A black edge would vanish on the backdrop: it lights up as it goes out.
+                val f = min(far, 1f)
+                val lift = max(0f, 0.42f * f * f * (3 - 2 * f) - a.max())
+                var rgb = 0xff
+                for (c in 0 until 3) rgb = (rgb shl 8) or ((a[c] + mean[c] / top * lift).coerceIn(0f, 1f) * 255).toInt()
+                out[y * total + x] = rgb
+            }
+            return Bitmap.createBitmap(out, total, total, Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
+
+        private fun rim(px: IntArray): List<Color> = List(RIM) { i ->
+            val c = FloatArray(3)
+            val w = SIDE / RIM
+            for (y in SIDE - 4 until SIDE) for (x in i * w until (i + 1) * w) {
+                val p = px[y * SIDE + x]
+                for (k in 0 until 3) c[k] += ((p shr (16 - 8 * k)) and 0xff) / 255f / (4 * w)
+            }
+            val lift = max(1f, 0.72f / max(c.max(), 0.05f))
+            val grey = max(0f, 0.45f - c.max() * lift)
+            Color((c[0] * lift + grey).coerceIn(0f, 1f), (c[1] * lift + grey).coerceIn(0f, 1f), (c[2] * lift + grey).coerceIn(0f, 1f))
         }
     }
 }

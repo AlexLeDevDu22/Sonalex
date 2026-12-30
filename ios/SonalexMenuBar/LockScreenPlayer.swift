@@ -761,17 +761,24 @@ final class StageRenderer {
     var drawableSize: CGSize { layer.drawableSize }
 
     private var art: MTLTexture?
+    private var sharp: MTLTexture?
     private var artKey: CGImage?
 
-    /// The blurred cover the background is made of (a 1×1 grey without one: the palette is used).
-    func setArtwork(_ image: CGImage?) {
+    /// The blurred cover the background is made of, and the cover itself for its edges (a 1×1 grey
+    /// without one: the palette is used).
+    func setArtwork(_ image: CGImage?, cover: CGImage?) {
         guard image !== artKey || art == nil else { return }
         artKey = image
-        let side = image == nil ? 1 : 128
+        art = texture(image, side: 128)
+        sharp = texture(cover, side: 64)
+    }
+
+    private func texture(_ image: CGImage?, side wanted: Int) -> MTLTexture? {
+        let side = image == nil ? 1 : wanted
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: side, height: side,
                                                                   mipmapped: false)
         descriptor.usage = .shaderRead
-        guard let texture = layer.device?.makeTexture(descriptor: descriptor) else { return }
+        guard let texture = layer.device?.makeTexture(descriptor: descriptor) else { return nil }
         var pixels = [UInt8](repeating: 128, count: side * side * 4)
         if let image, let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8,
                                               bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -782,7 +789,7 @@ final class StageRenderer {
         }
         texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: pixels,
                         bytesPerRow: side * 4)
-        art = texture
+        return texture
     }
 
     func draw(uniforms: [Float]) {
@@ -794,8 +801,9 @@ final class StageRenderer {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         uniforms.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
-        if art == nil { setArtwork(nil) }
+        if art == nil { setArtwork(nil, cover: nil) }
         encoder.setFragmentTexture(art, index: 0)
+        encoder.setFragmentTexture(sharp, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         buffer.present(drawable)
@@ -866,7 +874,7 @@ final class LockStageView: NSView {
     private let fallbackDim = CALayer()
     private let fallbackHoles = CAShapeLayer()
     private var uniforms = [Float](repeating: 0, count: LockStageUniform.count)
-    private static let blend = (0...8).map { exp(-Double($0 * $0) / 18) }
+    private static let blend = (0...8).map { exp(-Double($0 * $0) / 12) }
 
     private let clockLayer = CATextLayer()
     private let dateLayer = CATextLayer()
@@ -908,6 +916,8 @@ final class LockStageView: NSView {
     private var songId = ""
     private var noteSide: CGFloat = 0
     private var restScale: CGFloat = 0.92
+    private var burst: Double = 0
+    private var burstSpeed: Double = 0
     private var drive: Double = 0.4
     private var lastTimes = ""
     private var lastClock = ""
@@ -1123,7 +1133,7 @@ final class LockStageView: NSView {
             }
             coverImage.contents = art?.coverImage
             fallback.contents = art?.backdrop
-            renderer?.setArtwork(art?.backdrop)
+            renderer?.setArtwork(art?.backdrop, cover: art?.coverImage)
         }
         CATransaction.commit()
 
@@ -1584,8 +1594,6 @@ final class LockStageView: NSView {
         let engine = model.engine
         engine.step(t, playing: model.isPlaying)
         let dt = 1.0 / 60
-        let bass = CGFloat(engine.bands[0])
-        let beat = CGFloat(engine.beat)
         let now = Date()
         let position = model.position(at: now)
         drive += (engine.drive(for: model.genreMood, at: t) - drive) * (1 - exp(-dt / 2))
@@ -1629,11 +1637,16 @@ final class LockStageView: NSView {
                                            width: width, height: LockLayout.lh(g.clockSize)))
         }
 
-        // The cover: a little smaller when paused (like Apple Music); with songs that hit, it
-        // breathes very slightly with the bass.
+        // The cover: a little smaller when paused (like Apple Music). Playing, the picture stays
+        // still and its edges burst out of the frame (the shader's part).
         restScale += ((model.isPlaying ? 1 : 0.92) - restScale) * 0.07
-        let breath = model.isPlaying ? (bass * 0.010 + beat * 0.010) * CGFloat(0.3 + 0.7 * drive) : 0
-        let coverScale = restScale + breath
+        let coverScale = restScale
+        if renderer != nil {
+            // No shadow, no hairline while playing: it would cut the cover from its own edges.
+            let paused = min(max((1 - restScale) / 0.08, 0), 1)
+            coverFrame.shadowOpacity = Float(0.55 * paused)
+            coverClip.borderWidth = paused
+        }
         coverFrame.transform = CATransform3DMakeScale(coverScale, coverScale, 1)
 
         // Lyrics.
@@ -1693,7 +1706,7 @@ final class LockStageView: NSView {
         uniforms[U.time] = Float(t.truncatingRemainder(dividingBy: 3600))
         uniforms[U.energy] = Float(engine.energy)
         for i in 0..<4 { uniforms[U.bands + i] = Float(engine.bands[i]) }
-        // Softer than the bars of the menu bar: light swells and falls back, it doesn't flicker.
+        // Contrast (what's steady stays low, what hits jumps out), up at once, down a little slower.
         // Each bar is blended with its neighbours: the waves are swells, without teeth.
         let bars = engine.spectrum.count
         for i in 0..<bars where U.spectrum + i < uniforms.count {
@@ -1704,11 +1717,16 @@ final class LockStageView: NSView {
                 sum += engine.spectrum[min(abs(i + d), bars - 1)] * w
                 weights += w
             }
-            let v = Float(sum / weights)
+            let v = Float(min(1, 1.2 * pow(max(sum / weights, 0), 1.4)))
             let old = uniforms[U.spectrum + i]
-            uniforms[U.spectrum + i] = old + (v - old) * (v > old ? 0.22 : 0.07)
+            uniforms[U.spectrum + i] = old + (v - old) * (v > old ? 0.50 : 0.13)
         }
         uniforms[U.beat] = Float(engine.beat)
+        // The beat thrown into a loose spring: it overshoots, falls back, settles.
+        let pull: Double = (engine.beat - burst) * 700 - burstSpeed * 22
+        burstSpeed += pull / 60
+        burst += burstSpeed / 60
+        uniforms[U.burst] = Float(burst)
         uniforms[U.playing] = Float(min(max((restScale - 0.92) / 0.08, 0), 1))
         uniforms[U.mouse] = Float(mouse.x * ps)
         uniforms[U.mouse + 1] = Float(mouse.y * ps)

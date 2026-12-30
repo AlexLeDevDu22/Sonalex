@@ -101,9 +101,9 @@ struct NowPlayingView: View {
         HStack(spacing: 56) {
             VStack(spacing: 0) {
                 Spacer(minLength: 16)
-                bigArtwork(track, side: min(420, geo.size.height * 0.46))
+                burstingArtwork(track, side: min(380, geo.size.height * 0.42), below: 0.11)
                 titleRow(track)
-                    .padding(.top, 28)
+                    .padding(.top, 44)
                     .padding(.bottom, 18)
                 controls(compact: false)
                 Spacer(minLength: 16)
@@ -128,14 +128,19 @@ struct NowPlayingView: View {
     // MARK: Artwork
 
     private func bigArtwork(_ track: Item?, geo: GeometryProxy) -> some View {
-        // A little smaller than the screen's width: the sound glows around it.
-        let side = min(geo.size.width - 84, geo.size.height * 0.40)
+        // Smaller than the screen's width: the cover bursts out of its frame with the sound.
+        burstingArtwork(track, side: min(geo.size.width - 116, geo.size.height * 0.36), below: 0.21)
+    }
+
+    private func burstingArtwork(_ track: Item?, side: CGFloat, below: Double) -> some View {
+        // Not while Mix swaps two covers: there's no single edge to stretch.
+        let out = player.isPlaying && player.mixProgress == nil
         return bigArtwork(track, side: side)
             .background {
-                SoundAura(palette: palette, playing: player.isPlaying, side: side)
+                SoundAura(palette: palette, playing: player.isPlaying, side: side, below: below)
                     .scaleEffect(player.isPlaying ? 1 : 0.78)
-                    .opacity(player.isPlaying ? 1 : 0)
-                    .animation(.spring(response: 0.55, dampingFraction: 0.62), value: player.isPlaying)
+                    .opacity(out ? 1 : 0)
+                    .animation(.spring(response: 0.55, dampingFraction: 0.62), value: out)
             }
     }
 
@@ -156,8 +161,8 @@ struct NowPlayingView: View {
             .matchedGeometryEffect(id: "art", in: artNamespace)
             .frame(width: side, height: side)
             .scaleEffect(player.isPlaying ? 1 : 0.78)
-            .shadow(color: .black.opacity(player.isPlaying ? 0.4 : 0.2), radius: player.isPlaying ? 30 : 14,
-                    y: player.isPlaying ? 18 : 8)
+            // No shadow while playing: it would cut the cover from its own edges.
+            .shadow(color: .black.opacity(player.isPlaying ? 0 : 0.2), radius: 14, y: 8)
             .animation(.spring(response: 0.55, dampingFraction: 0.62), value: player.isPlaying)
             .gesture(
                 DragGesture(minimumDistance: 30).onEnded { v in
@@ -608,7 +613,7 @@ struct MixArtworkSwap: View {
         let e = p * p * (3 - 2 * p)
         ZStack {
             if mixing, let outgoing {
-                ArtworkView(item: outgoing, points: 360, cornerRadius: 12)
+                ArtworkView(item: outgoing, points: 360, cornerRadius: 12, border: false)
                     .frame(width: side, height: side)
                     .scaleEffect(1 - 0.24 * e)
                     .rotation3DEffect(.degrees(24 * e), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
@@ -617,7 +622,7 @@ struct MixArtworkSwap: View {
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 8)
                     .zIndex(1 - e)
             }
-            ArtworkView(item: incoming, points: 360, cornerRadius: 12)
+            ArtworkView(item: incoming, points: 360, cornerRadius: 12, border: false)
                 .frame(width: side, height: side)
                 .scaleEffect(mixing ? 0.76 + 0.24 * e : 1)
                 .rotation3DEffect(.degrees(mixing ? -24 * (1 - e) : 0), axis: (x: 0, y: 1, z: 0), perspective: 0.5)

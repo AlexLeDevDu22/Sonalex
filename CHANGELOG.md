@@ -23,8 +23,12 @@ Widgets
 Visualizer in Now Playing (iOS, Mac, Android)
 - **The same waves in the app**, behind the player's controls: they follow the song playing here, or
   on the device being controlled; fainter behind the lyrics and the queue, nearly flat when paused.
-- **On a phone, the sound glows around the cover** instead: three veils of light that swell with the
-  spectrum (waves were squeezed into peaks by the narrow screen). Low waves under the lyrics.
+- **The cover bursts out of its frame** with the sound (phones, Mac, lock screen): its own edge
+  pixels are stretched outwards in a shape that jumps on the beats, so the cover itself seems to
+  widen, without ever zooming the picture. On a phone it replaces the waves (low ones stay under the
+  lyrics). Black edges light up as they go out.
+- **Much livelier**: faster attack, more contrast between what's steady and what hits, and each beat
+  kicks everything through a loose spring. The waves take the colors of the cover's bottom edge.
 - Android now measures the sound it plays (no permission needed) and shares it, so the Mac's lock
   screen and the other devices show the real spectrum of a song playing on Android too.
 - **Android, Mix**: the server's pieces are ALAC, which many Android devices can't decode, so Mix
@@ -74,7 +78,7 @@ Speed (iOS first)
 
 Mac lock screen (redesigned)
 - **A real visualizer**: three waves of light in the cover's colors rise from the bottom of the
-  screen (up to almost half of it), drawn by the song's real spectrum, and dip around the login. The pools of light breathe
+  screen (up to about two thirds of it), drawn by the song's real spectrum, and dip around the login. The pools of light breathe
   with their own part of the sound. Calm songs stay calm.
 - **The playlist is shown** under the artist when the song comes from one: yours, an online one or
   a mix (not for a song queued by hand).
