@@ -75,6 +75,7 @@ struct OnlineArtistView: View {
     @State private var showTitle = false
     @State private var starting = false
     @State private var localArtist: Item?
+    @State private var listeners: String? = nil
 
     private let heroHeight: CGFloat = 380
 
@@ -108,6 +109,10 @@ struct OnlineArtistView: View {
         } action: { _, past in
             withAnimation(.easeInOut(duration: 0.2)) { showTitle = past }
         }
+        .task(id: artistId) {
+            let text = await SonalexAPI.shared.monthlyListeners(artistId)
+            withAnimation(.easeOut(duration: 0.25)) { listeners = text }
+        }
         .task { await load() }
         .task(id: displayName) { localArtist = await NameMatch.libraryArtist(named: displayName) }
     }
@@ -115,7 +120,7 @@ struct OnlineArtistView: View {
     private var displayName: String { page?.artist.name ?? name }
 
     private var hero: some View {
-        ArtistHero(name: displayName, height: heroHeight) {
+        ArtistHero(name: displayName, caption: listeners, height: heroHeight) {
             ArtworkView(url: page?.artist.image.flatMap(URL.init(string:)), cornerRadius: 0,
                         placeholder: "music.microphone", artistName: displayName, points: 420)
         }

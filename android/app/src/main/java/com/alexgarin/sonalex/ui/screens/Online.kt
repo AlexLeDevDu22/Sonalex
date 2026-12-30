@@ -127,6 +127,7 @@ class OnlineArtistModel(val artistId: String) {
     var page by mutableStateOf<OnlineArtistPage?>(null)
     var error by mutableStateOf<String?>(null)
     var localArtist by mutableStateOf<Item?>(null)
+    var listeners by mutableStateOf<String?>(null)
     var starting by mutableStateOf(false)
 }
 
@@ -140,6 +141,9 @@ fun OnlineArtistScreen(artistId: String, name: String) {
     val player = PlayerManager
     LaunchedEffect(Unit) {
         if (model.page == null) try { model.page = SonalexApi.artist(artistId) } catch (e: Exception) { model.error = e.message }
+    }
+    LaunchedEffect(Unit) {
+        if (model.listeners == null) model.listeners = runCatching { SonalexApi.monthlyListeners(artistId) }.getOrNull()
     }
     val displayName = model.page?.artist?.name ?: name
     LaunchedEffect(displayName) { model.localArtist = NameMatch.libraryArtist(displayName) }
@@ -175,7 +179,7 @@ fun OnlineArtistScreen(artistId: String, name: String) {
     DetailPage(displayName, state, titleAfterPx = with(density) { 280.dp.roundToPx() }, transparentBar = true) {
         item("hero") {
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                ArtistHero(displayName, 380.dp) {
+                ArtistHero(displayName, 380.dp, model.listeners) {
                     Artwork(model.page?.artist?.image, Modifier.fillMaxSize(), cornerRadius = 0.dp, placeholder = Sym.mic,
                         artistName = displayName, points = 420f, border = false)
                 }

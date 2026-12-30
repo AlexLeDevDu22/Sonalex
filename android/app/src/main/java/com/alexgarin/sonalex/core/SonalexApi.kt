@@ -299,6 +299,15 @@ object SonalexApi {
 
     suspend fun artist(id: String): OnlineArtistPage = fetch("/api/artist/${segment(id)}")
 
+    @Serializable private data class ListenersResponse(val monthlyListeners: Long? = null)
+
+    /** "28,610,995 monthly listeners" (Spotify); null when unknown or without the online module. */
+    suspend fun monthlyListeners(id: String): String? {
+        val r: ListenersResponse = fetch("/api/artist/${segment(id)}/listeners")
+        val count = r.monthlyListeners?.takeIf { it > 0 } ?: return null
+        return String.format(java.util.Locale.US, "%,d", count) + if (count == 1L) " monthly listener" else " monthly listeners"
+    }
+
     /** Every track of an artist (top tracks first), cached for the session. */
     suspend fun artistTracks(id: String): List<OnlineTrack> {
         artistTracksCache[id]?.let { return it }

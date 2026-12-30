@@ -322,6 +322,8 @@ struct DetailHeader<Art: View, Info: View>: View {
 /// the taps of whatever lies below).
 struct ArtistHero<Art: View>: View {
     let name: String
+    /// Under the name (monthly listeners).
+    var caption: String? = nil
     var height: CGFloat = 380
     @ViewBuilder let art: Art
 
@@ -335,11 +337,14 @@ struct ArtistHero<Art: View>: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                 .allowsHitTesting(false)
-            Text(name)
-                .font(.system(size: 44, weight: .bold))
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
-                .padding(.bottom, 8)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(name)
+                    .font(.system(size: 44, weight: .bold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                captionText.foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 8)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 40)
@@ -363,11 +368,14 @@ struct ArtistHero<Art: View>: View {
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
                             .allowsHitTesting(false)
-                        Text(name)
-                            .font(.system(size: 44, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.6)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(name)
+                                .font(.system(size: 44, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.6)
+                            captionText.foregroundStyle(.white.opacity(0.85))
+                        }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 40)
@@ -379,15 +387,18 @@ struct ArtistHero<Art: View>: View {
                         .allowsHitTesting(false)
                     LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                         .allowsHitTesting(false)
-                    Text(name)
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.6)
-                        .shadow(color: .black.opacity(0.3), radius: 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name)
+                            .font(.system(size: 34, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                        captionText.foregroundStyle(.white.opacity(0.85))
+                    }
+                    .shadow(color: .black.opacity(0.3), radius: 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 18)
                 }
             }
             .frame(width: geo.size.width, height: height + stretch)
@@ -397,6 +408,15 @@ struct ArtistHero<Art: View>: View {
         }
         .frame(height: height)
         #endif
+    }
+
+    @ViewBuilder private var captionText: some View {
+        if let caption {
+            Text(caption)
+                .font(.subheadline.weight(.medium).monospacedDigit())
+                .lineLimit(1)
+                .transition(.opacity)
+        }
     }
 }
 

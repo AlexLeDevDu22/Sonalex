@@ -103,6 +103,17 @@ async def artist(artist_id: str, a: Auth = Depends(online)):
     return page
 
 
+@app.get("/api/artist/{artist_id}/listeners")
+async def artist_listeners(artist_id: str, a: Auth = Depends(online)):
+    """Apart from the artist page, which never waits for it."""
+    try:
+        count = await run_in_threadpool(catalog.monthly_listeners, artist_id)
+    except Exception as e:
+        print(f"[api] monthly listeners: {type(e).__name__}")
+        count = None
+    return {"monthlyListeners": count}
+
+
 @app.get("/api/artist/{artist_id}/tracks")
 async def artist_tracks(artist_id: str, a: Auth = Depends(online)):
     tracks = [dict(t) for t in await run_in_threadpool(catalog.artist_tracks, artist_id)]

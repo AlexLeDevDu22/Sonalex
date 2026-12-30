@@ -15,6 +15,7 @@ Every track leaves this module in one normalized shape, whatever its source:
 """
 
 import os
+import re
 import threading
 import time
 
@@ -29,6 +30,7 @@ MARKET = "FR"
 _spotify_lock = threading.Lock()
 _cache = TTLCache(ttl=3600)
 _search_cache = TTLCache(ttl=600)
+_listeners = TTLCache(ttl=12 * 3600)  # artist id or name -> monthly listeners (0 = unknown)
 _matches = JsonStore("spotify_matches.json")  # song signature -> spotify track id ("" = none)
 
 
@@ -265,6 +267,35 @@ def artist(artist_id: str) -> dict:
         "albums": dedupe(albums),
         "singles": dedupe(singles),
     }
+
+
+def _exact_artist_id(artist_id: str) -> str | None:
+    """Like resolve_artist_id, but never a lookalike: another artist's number would be wrong."""
+    if not artist_id.startswith("name:"):
+        return artist_id.removeprefix("sp:")
+    name = artist_id[5:]
+    found = sp_get("/search", {"q": name, "type": "artist", "limit": 5, "market": MARKET})
+    return next((a["id"] for a in found.get("artists", {}).get("items", [])
+                 if a and normalize(a.get("name")) == normalize(name)), None)
+
+
+def monthly_listeners(artist_id: str) -> int | None:
+    """Monthly listeners of an artist. Spotify's API only has followers: the number is read on the
+    artist's public page (no account). None when it can't be found."""
+    hit = _listeners.get(artist_id)
+    if hit is not None:
+        return hit or None
+    sid = _exact_artist_id(artist_id)
+    count = 0
+    if sid and re.fullmatch(r"[A-Za-z0-9]{22}", sid):
+        r = requests.get(f"https://open.spotify.com/artist/{sid}", timeout=10,
+                         headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"})
+        r.raise_for_status()
+        # The exact number only; the page also has a rounded one ("28.6M").
+        found = re.search(r">([\d,]+) monthly listeners?<", r.text)
+        count = int(found.group(1).replace(",", "")) if found else 0
+    _listeners.set(artist_id, count)
+    return count or None
 
 
 def artist_tracks(artist_id: str, max_albums: int = 30) -> list[dict]:

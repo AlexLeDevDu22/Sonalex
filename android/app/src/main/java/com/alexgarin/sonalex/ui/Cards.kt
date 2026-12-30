@@ -197,12 +197,15 @@ fun DetailHeader(art: @Composable () -> Unit, info: @Composable ColumnScope.() -
 
 /** Artist page header: full-bleed photo with the name over it (Apple Music style). */
 @Composable
-fun ArtistHero(name: String, height: Dp = 380.dp, art: @Composable () -> Unit) {
+fun ArtistHero(name: String, height: Dp = 380.dp, caption: String? = null, art: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().height(height)) {
         art()
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
-        Text(name, style = Type.largeTitle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 18.dp))
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Text(name, style = Type.largeTitle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Monthly listeners.
+            if (caption != null) Text(caption, style = Type.subheadline, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+        }
     }
 }
 

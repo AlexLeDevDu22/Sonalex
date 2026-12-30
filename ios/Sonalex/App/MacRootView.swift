@@ -25,28 +25,35 @@ struct MacRootView: View {
     var body: some View {
         @Bindable var player = player
 
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
-        } detail: {
-            VStack(spacing: 0) {
-                // Always on top, whatever the page: nothing below may draw over it or take its clicks.
-                MacPlayerBar(panel: $panel)
-                    .zIndex(1)
-                Divider()
-                    .zIndex(1)
-                NavigationStack(path: router.binding(for: .mac)) {
-                    page(selection ?? .home)
-                        .navigationDestination(for: Route.self) { RouteView(route: $0) }
+        // The player bar and the side panel live outside the split view: inside its detail column,
+        // an opened page (album, artist…) replaces the whole column, and took them away with it.
+        VStack(spacing: 0) {
+            MacPlayerBar(panel: $panel)
+                .zIndex(1)
+            Divider()
+                .zIndex(1)
+            HStack(spacing: 0) {
+                NavigationSplitView {
+                    sidebar
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
+                } detail: {
+                    NavigationStack(path: router.binding(for: .mac)) {
+                        page(selection ?? .home)
+                            .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                    }
+                    .id(selection)
+                    .overlay { AmbientGlowOverlay() }
                 }
-                .id(selection)
-                .clipped()
-                .overlay { AmbientGlowOverlay() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if panel != nil {
+                    Divider()
+                    MacSidePanel(panel: $panel)
+                        .frame(width: 360)
+                        .clipped()
+                        .transition(.move(edge: .trailing))
+                }
             }
-            .inspector(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
-                MacSidePanel(panel: $panel)
-                    .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
-            }
+            .clipped()
         }
         .onChange(of: selection) { old, new in
             NavDiagnostics.log("sidebarSelection", ["from": "\(String(describing: old))".prefix(80).description,

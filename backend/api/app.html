@@ -791,7 +791,7 @@ async function viewDetail(view, kind, id) {
     <div class="dhead ${kind === "artist" ? "round" : ""}">
       ${coverBig(head)}
       <div class="meta"><div class="kind">${kindLabel}</div><h1>${esc(head.name)}</h1>
-        <div class="sub">${esc(head.artistLine || "")}${head.year ? " · " + head.year : ""} · ${songs.length} titres</div>
+        <div class="sub">${esc(head.artistLine || "")}${head.year ? " · " + head.year : ""} · ${songs.length} titres<span id="listeners"></span></div>
         <div class="actions"><button class="btn primary" id="playall">${ICON.play} Lecture</button>
           <button class="btn" id="shufall">${ICON.shuffle} Aléatoire</button>
           ${canCover ? `<button class="btn" id="coverbtn">${ICON.plus} Cover</button>
@@ -799,6 +799,12 @@ async function viewDetail(view, kind, id) {
           ${canShare ? `<button class="btn" id="sharebtn">${ICON.users || ICON.device} Partager</button>` : ""}</div></div>
     </div>${kind === "playlist" && songs.length > 8 ? `<label class="search find">${ICON.search}<input id="findpl" placeholder="Rechercher dans la playlist (titre, artiste, album)"></label>` : ""}<div class="rows" id="detrows"></div></div>`;
   fillRows(view.querySelector("#detrows"), songs, kind !== "artist");
+  if (kind === "artist") {
+    const el = view.querySelector("#listeners");
+    sx(`/api/artist/${encodeURIComponent("name:" + head.name)}/listeners`).then((r) => {
+      if (r && r.monthlyListeners) el.textContent = ` · ${r.monthlyListeners.toLocaleString("fr-FR")} auditeurs par mois`;
+    }).catch(() => {});
+  }
   view.querySelector("#findpl")?.addEventListener("input", (e) => {
     const shown = songs.filter((s) => matches(s, e.target.value));
     const box = view.querySelector("#detrows");

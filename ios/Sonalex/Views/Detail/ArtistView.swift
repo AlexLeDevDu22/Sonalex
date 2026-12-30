@@ -11,6 +11,7 @@ struct ArtistView: View {
     @State private var appearsOn: [Item] = []
     @State private var similar: [Item] = []
     @State private var loading = true
+    @State private var listeners: String? = nil
     @State private var showTitle = false
 
     private var current: Item { info ?? artist }
@@ -72,12 +73,17 @@ struct ArtistView: View {
             }
         }
         .libraryTask { await load() }
+        .task(id: "\(current.title)|\(ServerFeatures.shared.online)") {
+            guard ServerFeatures.shared.online, !current.title.isEmpty else { return }
+            let text = await SonalexAPI.shared.monthlyListeners("name:\(current.title)")
+            withAnimation(.easeOut(duration: 0.25)) { listeners = text }
+        }
     }
 
     /// Header image with the artist name; Lecture / Aléatoire right below.
     private var hero: some View {
         VStack(spacing: 20) {
-            ArtistHero(name: current.title, height: heroHeight) { heroImage }
+            ArtistHero(name: current.title, caption: listeners, height: heroHeight) { heroImage }
             if ServerFeatures.shared.online {
                 VersionSwitch(isOnline: false, other: .onlineArtist(id: "name:\(current.title)", name: current.title))
             }

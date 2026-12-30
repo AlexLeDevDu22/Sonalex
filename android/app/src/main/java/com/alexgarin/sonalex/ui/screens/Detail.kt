@@ -206,6 +206,7 @@ class ArtistModel(val artist: Item) {
     var albums by mutableStateOf<List<Item>>(emptyList())
     var appearsOn by mutableStateOf<List<Item>>(emptyList())
     var similar by mutableStateOf<List<Item>>(emptyList())
+    var listeners by mutableStateOf<String?>(null)
     var loading by mutableStateOf(true)
     val current: Item get() = info ?: artist
 
@@ -237,6 +238,10 @@ fun ArtistScreen(artist: Item) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(LibrarySync.version) { model.load() }
     val current = model.current
+    LaunchedEffect(current.title, ServerFeatures.online) {
+        if (ServerFeatures.online && current.title.isNotEmpty() && model.listeners == null)
+            model.listeners = runCatching { SonalexApi.monthlyListeners("name:${current.title}") }.getOrNull()
+    }
     fun playAll(shuffle: Boolean) = scope.launch {
         try {
             val songs = JellyfinClient.artistTracks(artist.id)
@@ -252,7 +257,7 @@ fun ArtistScreen(artist: Item) {
     }) {
         item("hero") {
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                ArtistHero(current.title, 400.dp) { ItemArtwork(current, 420f, Modifier.fillMaxSize(), cornerRadius = 0.dp) }
+                ArtistHero(current.title, 400.dp, model.listeners) { ItemArtwork(current, 420f, Modifier.fillMaxSize(), cornerRadius = 0.dp) }
                 if (ServerFeatures.online) VersionSwitch(false, Route.OnlineArtist("name:${current.title}", current.title))
                 PlayShuffleButtons({ playAll(false) }, { playAll(true) }, Modifier.padding(horizontal = 20.dp))
             }

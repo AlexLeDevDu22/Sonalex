@@ -63,6 +63,15 @@ Featured artists
   version (title, main artist and length must match) or from "(feat. …)" in the title, then
   rescans Jellyfin; it now also runs every night (Full refresh → "Artistes en featuring").
 
+Artist pages
+- **Monthly listeners** under the artist's name (library and online pages; the web app too).
+  Spotify's API only gives followers, so the server reads the number on the artist's public page,
+  keeps it 12 hours, and shows nothing when it isn't found (`GET /api/artist/{id}/listeners`).
+
+Mac app
+- **The player bar stays on every page**: opening an album, an artist or a playlist hid it, with
+  the lyrics / queue panel. Both now sit outside the page area; the bar spans the whole window.
+
 Playback on a bad connection
 - **No more skipping or jumping when the network drops**: a streamed song that stalls or fails now
   makes the app ask the server first. The server answers → the song itself is broken, next one

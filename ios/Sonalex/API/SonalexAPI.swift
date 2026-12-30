@@ -333,6 +333,15 @@ final class SonalexAPI {
         try await get("/api/artist/\(Self.segment(id))")
     }
 
+    /// "28,610,995 monthly listeners" (Spotify); nil when unknown or without the online module.
+    func monthlyListeners(_ id: String) async -> String? {
+        struct R: Decodable { var monthlyListeners: Int? }
+        guard let r: R = try? await get("/api/artist/\(Self.segment(id))/listeners"),
+              let count = r.monthlyListeners, count > 0 else { return nil }
+        let number = count.formatted(.number.locale(Locale(identifier: "en_US")))
+        return number + (count == 1 ? " monthly listener" : " monthly listeners")
+    }
+
     /// Every track of an artist (top tracks first), cached for the session.
     func artistTracks(_ id: String) async throws -> [OnlineTrack] {
         if let hit = artistTracksCache[id] { return hit }
