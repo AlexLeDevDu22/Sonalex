@@ -170,7 +170,7 @@ data class ArtworkPalette(
             return IntArray(SIDE * SIDE).also { Bitmap.createScaledBitmap(crop, SIDE, SIDE, true).getPixels(it, 0, SIDE, 0, 0, SIDE, SIDE) }
         }
 
-        /** Same as iOS's `ArtworkPalette.spread`. */
+        /** Same as iOS's `ArtworkPalette.stretched`. */
         private fun spread(px: IntArray): ImageBitmap {
             val n = SIDE
             val m = n / 2

@@ -131,14 +131,14 @@ struct ArtworkPalette: Equatable {
         }
         let count = Double(n * n)
         let avg = Color(red: sum.r / count * 0.8, green: sum.g / count * 0.8, blue: sum.b / count * 0.8)
-        guard let square = pixels(cg) else { return ArtworkPalette(colors: colors, average: avg) }
-        return ArtworkPalette(colors: colors, average: avg, spread: spread(square), rim: rim(square))
+        guard let square = squarePixels(cg) else { return ArtworkPalette(colors: colors, average: avg) }
+        return ArtworkPalette(colors: colors, average: avg, spread: stretched(square), rim: bottomEdge(square))
     }
 
     nonisolated private static let side = 64
 
     /// The cover as `side` × `side` colors, top row first, cropped like on screen.
-    nonisolated private static func pixels(_ cg: CGImage) -> [SIMD3<Float>]? {
+    nonisolated private static func squarePixels(_ cg: CGImage) -> [SIMD3<Float>]? {
         let n = side
         var bytes = [UInt8](repeating: 0, count: n * n * 4)
         let ok = bytes.withUnsafeMutableBytes { buf -> Bool in
@@ -159,7 +159,7 @@ struct ArtworkPalette: Equatable {
     }
 
     /// The cover with its edge pixels stretched outwards by half its size on every side.
-    nonisolated private static func spread(_ px: [SIMD3<Float>]) -> UIImage? {
+    nonisolated private static func stretched(_ px: [SIMD3<Float>]) -> UIImage? {
         let n = side
         let m = n / 2
         let total = n + 2 * m
@@ -203,7 +203,7 @@ struct ArtworkPalette: Equatable {
         return UIImage(cgImage: image)
     }
 
-    nonisolated private static func rim(_ px: [SIMD3<Float>]) -> [SIMD3<Double>] {
+    nonisolated private static func bottomEdge(_ px: [SIMD3<Float>]) -> [SIMD3<Double>] {
         let n = side
         let w = n / rimCount
         return (0..<rimCount).map { i in
