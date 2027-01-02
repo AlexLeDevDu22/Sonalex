@@ -245,7 +245,7 @@ It stays on the device and is erased with the extension.
 | `ui.prompt({ title, message, placeholder, value, ok, cancel })` | The text, or null |
 | `ui.openPage(id)` | One of its pages |
 | `ui.open({ id })` `ui.open({ artist: 'Name' })` | The app's page about an item |
-| `ui.openURL(url)` | The browser |
+| `ui.openURL(url)` | The browser. The user is asked first when the address isn’t one of the manifest’s |
 
 ### Background and pages
 

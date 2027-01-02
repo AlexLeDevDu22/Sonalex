@@ -22,7 +22,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Compile
         run: ios/scripts/ci-log.sh swiftc -o "$RUNNER_TEMP/engine" ios/Tests/extensions/main.swift ios/Sonalex/Extensions/ExtensionManifest.swift ios/Sonalex/Extensions/ExtensionWorker.swift
       - name: Test
@@ -41,7 +41,7 @@ jobs:
           - name: Mac
             destination: generic/platform=macOS,variant=Mac Catalyst
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: brew install xcodegen
       - run: cd ios && xcodegen
       - name: Build

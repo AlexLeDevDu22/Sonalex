@@ -14,6 +14,7 @@ and nothing is sent anywhere but to your server.
 | Downloads for offline listening | **Friends**: several users, a library each, songs shared on disk, profiles and stats |
 | | Modules the server owner can turn on (see below) |
 | AirPlay, lock screen, Dynamic Island, Mac app with menu bar controls | |
+| [**Extensions**](#extensions) made by the community (iPhone, iPad, Mac) | |
 
 ## The app
 
@@ -23,6 +24,13 @@ and nothing is sent anywhere but to your server.
 When signing in, type your Jellyfin address (e.g. `https://jellyfin.example.com` or
 `http://192.168.1.10:8096`). If a Sonalex server answers at the same address under `/sonalex`, the
 app uses it on its own. Otherwise it works as a regular Jellyfin client.
+
+## Extensions
+
+Pages, player buttons, menu entries, lights that follow the music… anyone can add something to the
+iPhone, iPad and Mac app, in HTML and JavaScript, and publish it in the app's catalog. Each one says
+what it needs before being installed. [`extensions/README.md`](extensions/README.md) explains how to
+make one.
 
 ## The Sonalex server (optional)
 
@@ -62,6 +70,7 @@ How to get them, and what I use myself: [`backend/README.md`](backend/README.md#
 | Folder | Contents |
 |---|---|
 | `ios/` | The app (SwiftUI, iOS 18+, Mac Catalyst) and its widgets (`SonalexWidgets/`) |
+| `extensions/` | The extensions: how to make one, the sources, the catalog |
 | `backend/` | The Sonalex server and the Spotify sync |
 | `deploy/` | Install: `setup.sh`, systemd service and Caddy templates |
 | `docs/` | Mac integrations (`now-playing-mac.md`), App Store listing (`app-store/`) |

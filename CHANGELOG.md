@@ -3,6 +3,23 @@
 Store release notes live in [`docs/app-store/releases/`](docs/app-store/releases/).
 Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/project.yml`.
 
+## Unreleased — Extensions
+iPhone, iPad and Mac only for now.
+
+- **Extensions**: anyone can add something to the app (a page, a button in the player, an entry in a
+  song's menu, a section on an artist's page, lights that follow the music…) and publish it for
+  everyone. **Extensions** in the profile menu (sidebar on the Mac) lists the catalog, kept in
+  [`extensions/`](extensions/) in this repository, and installs in two taps.
+- **They ask first**: before installing, the app shows what an extension may see and the addresses it
+  may reach. Each permission can be taken back. An extension never gets the password, the Jellyfin
+  session or the server's address, and only runs the code that was reviewed.
+- **Ambilight is now an extension** and no longer part of the app: nothing of it loads for those who
+  don't have the lights. Same page, same bulb in the player. After installing it, the Mac has to be
+  paired once more.
+- **Make one**: [`extensions/README.md`](extensions/README.md) describes the format and everything an
+  extension can do; `extensions/sonalex-ext.py` starts, checks, tries and packages one.
+- The app is now compiled by GitHub at each change, for iPhone and Mac.
+
 ## 1.4 (build 6) — Widgets, instant playlists, offline playlists, "Add to …?" after a favorite, no skips when the network drops
 Every change ships on **iOS, Android and the web app** (the lock screen is Mac only; the widgets are
 for iPhone, iPad, Mac and Android).

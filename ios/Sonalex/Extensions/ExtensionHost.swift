@@ -391,12 +391,8 @@ final class ExtensionHost: Identifiable {
             try await open(args)
             return nil
         case "ui.openURL":
-            guard let url = (args["url"] as? String).flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-                throw ExtensionError("Only web addresses can be opened.")
-            }
-            guard UIApplication.shared.applicationState == .active else { throw ExtensionError("The app isn’t on screen.") }
-            await UIApplication.shared.open(url)
-            return nil
+            guard let url = (args["url"] as? String).flatMap(URL.init(string:)) else { throw ExtensionError("This address isn’t valid.") }
+            return try await openInBrowser(url)
 
         // Between its scripts
         case "runtime.send":
@@ -597,6 +593,19 @@ final class ExtensionHost: Identifiable {
                                            "It will be able to send and receive data there.\n\(origin)") else { return false }
         ExtensionStore.shared.allow(host: origin, for: id)
         return true
+    }
+
+    /// An address holds data too: one the extension may not reach by itself opens only if the user
+    /// agrees, having read it.
+    @discardableResult
+    func openInBrowser(_ url: URL) async throws -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw ExtensionError("Only web addresses can be opened.") }
+        guard UIApplication.shared.applicationState == .active else { throw ExtensionError("The app isn’t on screen.") }
+        if !ExtensionHosts.allows(url, rules: network.rules) {
+            guard await ExtensionDialogs.allow("Open \(url.host() ?? "this page") in the browser?",
+                                               "\(manifest.name) asks for it.\n\(url.absoluteString.prefix(300))") else { return false }
+        }
+        return await UIApplication.shared.open(url)
     }
 
     // MARK: - Interface

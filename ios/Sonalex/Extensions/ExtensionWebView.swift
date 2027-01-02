@@ -74,6 +74,10 @@ final class ExtensionPageController: NSObject, ExtensionClient, WKNavigationDele
             + "\ndocument.documentElement.dataset.platform = \(ExtensionScript.jsonString(ExtensionStore.platform));"
         configuration.userContentController.addUserScript(
             WKUserScript(source: prelude, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // In the frames a page makes too: a direct connection would go around the addresses.
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: "for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) { try { Object.defineProperty(window, n, { value: undefined, configurable: false }); } catch {} }",
+                         injectionTime: .atDocumentStart, forMainFrameOnly: false))
         configuration.userContentController.add(messages, name: "sonalex")
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -121,9 +125,9 @@ final class ExtensionPageController: NSObject, ExtensionClient, WKNavigationDele
             return
         }
         decisionHandler(.cancel)
-        // A link the user touched opens in the browser.
-        if action.navigationType == .linkActivated, let url, url.scheme == "https" || url.scheme == "http" {
-            UIApplication.shared.open(url)
+        // A link opens in the browser.
+        if action.navigationType == .linkActivated, let url, let host {
+            Task { _ = try? await host.openInBrowser(url) }
         }
     }
 

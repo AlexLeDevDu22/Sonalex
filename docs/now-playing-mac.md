@@ -272,7 +272,7 @@ Pi (`player-debug.log`, `menuBarUnavailable` with the step and macOS's error).
   follows the bass and beats is the song's *drive*, from its genres (`SongMood`: rap → punch,
   electronic → dance, ballad / jazz / acoustic… → calm, else pop) nudged by what is heard
   (`VisualizerEngine`: average energy, beats per second; with no genre the sound alone decides
-  after ~8 s). Each frame it reads `AmbilightAudioSink.bands` and `.spectrum` (48 FFT bars: this
+  after ~8 s). Each frame it reads `AudioSink.bands` and `.spectrum` (48 FFT bars: this
   Mac's audio tap, or what the playing iPhone sends through Connect — `viz` messages carry `b`
   and `s`), the mouse (`NSEvent.mouseLocation`: a soft light, shows the controls) and the time
   since the last key press. The stage fades out below the cover (`LockLayout.loginFadeStart`):
