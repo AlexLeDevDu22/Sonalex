@@ -130,8 +130,9 @@ if let call = inboxA.wait(for: { $0["m"] as? String == "storage.get" }), let id 
 } else { check(false, "calls reach the app") }
 a.deliver(#"{"ev":"call","v":{"token":"t","name":"double","args":[21]}}"#)
 check(inboxA.wait { $0["m"] as? String == "runtime.reply" && ($0["a"] as? [String: Any])?["value"] as? Int == 42 } != nil, "functions for the pages")
-let (_, inboxSyntax) = worker(2, "this is not JavaScript")
+let (broken, inboxSyntax) = worker(2, "this is not JavaScript")
 check(inboxSyntax.log("background.js:1"), "a syntax error says where")
+broken.stop()
 
 let (stuck, _) = worker(3, "while (true) {}")
 _ = stuck.busySeconds()

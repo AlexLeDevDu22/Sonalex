@@ -105,6 +105,7 @@ targets:
           fi
           echo "sonalex:// declared in ${PLIST}"
     scheme:
+      testTargets: [SonalexTests]
       # Mac build: install in /Applications and register as the sonalex:// handler.
       postActions:
         - name: Install the Mac app in Applications
@@ -128,6 +129,20 @@ targets:
         # unsandboxed, so the Now Playing export (docs/now-playing-mac.md) keeps its usual folder.
         Release:
           CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Sonalex/Sonalex-mac.entitlements
+
+  # The extensions in the real app, in the simulator (run by .github/workflows/ios.yml).
+  SonalexTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/app
+        excludes: ["*.js"]
+    dependencies:
+      - target: Sonalex
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alexgarin.sonalex.tests
+        GENERATE_INFOPLIST_FILE: YES
 
   # Widgets: they only read what the app leaves in the App Group (WidgetShared).
   SonalexWidgets:

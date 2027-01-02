@@ -28,18 +28,34 @@ jobs:
       - name: Test
         run: ios/scripts/ci-log.sh "$RUNNER_TEMP/engine" "$GITHUB_WORKSPACE"
 
-  build:
-    name: ${{ matrix.name }}
+  iphone:
+    name: iPhone
     runs-on: macos-26
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: iPhone
-            destination: generic/platform=iOS Simulator
-          - name: Mac
-            destination: generic/platform=macOS,variant=Mac Catalyst
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen
+      - name: Build
+        run: |
+          ios/scripts/ci-log.sh xcodebuild build-for-testing -project ios/Sonalex.xcodeproj -scheme Sonalex \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+      - name: Extensions in the simulator
+        run: |
+          node ios/Tests/app/mock-mac.js 18787 &
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r, l in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for d in l if d['name'].startswith('iPhone')][-1])")
+          ios/scripts/ci-log.sh xcodebuild test-without-building -project ios/Sonalex.xcodeproj -scheme Sonalex \
+            -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/build" -parallel-testing-enabled NO
+      # GitHub only keeps ten errors a step.
+      - name: More errors
+        if: failure()
+        run: sed -n '11,20p' "$RUNNER_TEMP/errors.txt"
+
+  build:
+    name: Mac
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - run: brew install xcodegen
@@ -47,13 +63,12 @@ jobs:
       - name: Build
         run: |
           ios/scripts/ci-log.sh xcodebuild build -project ios/Sonalex.xcodeproj -scheme Sonalex \
-            -destination '${{ matrix.destination }}' -derivedDataPath "$RUNNER_TEMP/build" \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/build" \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64
       - name: Check the extensions' files are in the app
         run: |
           find "$RUNNER_TEMP/build/Build/Products" -name 'extension-runtime.js' -o -name 'extension-style.css' | tee found.txt
           test "$(grep -c . found.txt)" -ge 2
-      # GitHub only keeps ten errors a step.
       - name: More errors
         if: failure()
         run: sed -n '11,20p' "$RUNNER_TEMP/errors.txt"
