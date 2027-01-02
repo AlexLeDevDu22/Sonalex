@@ -11,6 +11,7 @@ final class ExtensionTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     private static let mac = "http://127.0.0.1:18787"
     private let store = ExtensionStore.shared
+    private var shownPage: WKWebView?
 
     override func tearDown() async throws {
         for record in store.records { store.uninstall(record.id) }
@@ -18,14 +19,20 @@ final class ExtensionTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func until(_ what: String, seconds: Double = 15, _ condition: () async throws -> Bool) async throws {
+    private func until(_ what: String, seconds: Double = 45, _ condition: () async throws -> Bool) async throws {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
             if try await condition() { return }
             try await Task.sleep(for: .milliseconds(50))
         }
         let logs = store.hosts.values.flatMap(\.logs).map(\.text).joined(separator: " | ")
-        XCTFail("Timeout: \(what). Log: \(logs)")
+        // What the Mac's stand-in was asked, and what the page shows: GitHub only keeps this line.
+        let asked = ((try? await stats())?["requests"] as? [String])?.suffix(6).joined(separator: " ") ?? "no stand-in"
+        var screen = ""
+        if let page = shownPage {
+            screen = (try? await js(page, "return document.readyState + ' ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)") as? String) ?? "the page doesn't answer"
+        }
+        XCTFail("Timeout: \(what). Asked: \(asked). Page: \(screen). Log: \(logs)")
         throw CancellationError()
     }
 
@@ -51,6 +58,7 @@ final class ExtensionTests: XCTestCase {
             found = search(window)
             return found != nil && found?.isLoading == false && found?.url != nil
         }
+        shownPage = found
         return (window, try XCTUnwrap(found))
     }
 

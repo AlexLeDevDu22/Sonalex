@@ -56,6 +56,7 @@ jobs:
         run: |
           node ios/Tests/app/mock-mac.js 18787 &
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for r, l in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for d in l if d['name'].startswith('iPhone')][-1])")
+          xcrun simctl bootstatus "$id" -b
           ios/scripts/ci-log.sh xcodebuild test-without-building -project ios/Sonalex.xcodeproj -scheme Sonalex \
             -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/build" -parallel-testing-enabled NO
       # GitHub only keeps ten errors a step.
