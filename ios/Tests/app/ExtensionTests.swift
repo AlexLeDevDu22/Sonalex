@@ -210,12 +210,15 @@ final class ExtensionTests: XCTestCase {
                 ["key": "a", "type": "toggle", "title": "A", "value": true], ["key": "b", "type": "text", "title": "B"], ["key": "c", "type": "number", "title": "C", "value": 3],
                 ["key": "d", "type": "select", "title": "D", "value": "x", "options": [["value": "x", "title": "X"]]], ["key": "e", "type": "secret", "title": "E"]]],
         ], ["o.html": "<!doctype html><script>console.log('overlay', sonalex.info.kind, sonalex.info.platform)</script>"])
-        for view in [AnyView(ExtensionsView()), AnyView(ExtensionDetailView(id: host.id)), AnyView(ExtensionOverlays()), AnyView(ExtensionPlayerButtons())] {
+        for view in [AnyView(ExtensionsView()), AnyView(ExtensionDetailView(id: host.id)), AnyView(ExtensionPlayerButtons())] {
             let window = showWindow(view)
             try await Task.sleep(for: .milliseconds(700))
             window.isHidden = true
         }
+        // On screen until its page has run: loading it can take a while on a busy machine.
+        let window = showWindow(ExtensionOverlays())
         try await logged(host, "overlay overlay ios")
+        window.isHidden = true
         host.setSetting("e", "hush")
         XCTAssertEqual(host.settings()["e"] as? String, "hush")
         XCTAssertEqual(host.settings()["c"] as? Double, 3)
