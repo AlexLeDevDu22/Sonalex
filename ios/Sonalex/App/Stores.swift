@@ -270,14 +270,15 @@ extension View {
             .environment(AppRouter.shared)
             .environment(FavoritesStore.shared)
             .environment(ToastCenter.shared)
-            .environment(AmbilightClient.shared)
     }
 }
 
 // MARK: - Navigation
 
 enum AppTab: Hashable {
-    case home, new, library, lights, search
+    case home, new, library, search
+    /// The page of an extension, when one has a tab.
+    case extensionPage
     /// The Mac window (sidebar layout) uses a single navigation stack.
     case mac
 }
@@ -293,6 +294,9 @@ enum Route: Hashable {
     case onlinePlaylist(id: String, name: String)
     case friends, accessRequests
     case friend(id: String, name: String)
+    case extensions
+    case extensionDetail(String)
+    case extensionPage(extension: String, page: String)
 }
 
 @Observable

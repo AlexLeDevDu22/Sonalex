@@ -38,6 +38,7 @@ struct ArtistView: View {
                         ForEach(appearsOn) { ItemCard(item: $0, width: 150) }
                     }
                 }
+                if !loading { ExtensionSections(place: "artist", item: current) }
                 if !similar.isEmpty {
                     Shelf("Similar Artists") {
                         ForEach(similar) { ArtistCircle(artist: $0, size: 120) }

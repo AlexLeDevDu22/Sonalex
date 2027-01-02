@@ -1,0 +1,48 @@
+/* /sonalex.css — the app's look, for the extensions' pages. Optional: <link rel="stylesheet" href="/sonalex.css">.
+   Follows light / dark by itself; on the player and in overlays the page is always dark. */
+:root {
+  color-scheme: light dark;
+  --accent: #7c5cff;
+  --text: #000; --secondary: rgba(60, 60, 67, .6); --tertiary: rgba(60, 60, 67, .3);
+  --background: #fff; --card: #f2f2f7; --fill: rgba(118, 118, 128, .12); --separator: rgba(60, 60, 67, .2);
+  --red: #ff3b30; --green: #34c759; --orange: #ff9500; --indigo: #5856d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #fff; --secondary: rgba(235, 235, 245, .6); --tertiary: rgba(235, 235, 245, .3);
+    --background: #000; --card: #1c1c1e; --fill: rgba(118, 118, 128, .24); --separator: rgba(84, 84, 88, .6);
+    --red: #ff453a; --green: #30d158; --orange: #ff9f0a; --indigo: #5e5ce6;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 4px 20px 30px; color: var(--text); background: transparent;
+  font: 400 17px/1.35 -apple-system, system-ui, sans-serif; -webkit-user-select: none; user-select: none; cursor: default;
+}
+html[data-kind=section] body { padding: 0 20px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 28px; font-weight: 700; } h2 { font-size: 20px; font-weight: 700; } h3 { font-size: 17px; font-weight: 600; }
+.caption { font-size: 12px; color: var(--secondary); } .secondary { color: var(--secondary); } .error { color: var(--red); font-size: 13px; }
+.card { background: var(--card); border-radius: 24px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.stack { display: flex; flex-direction: column; gap: 18px; } .row { display: flex; align-items: center; gap: 12px; } .grow { flex: 1; min-width: 0; }
+.scroll { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -18px; padding: 2px 18px; } .scroll::-webkit-scrollbar { display: none; }
+button { font: 600 15px -apple-system, system-ui, sans-serif; color: var(--text); background: var(--fill); border: 0; border-radius: 999px; padding: 10px 16px; transition: transform .2s, opacity .2s, background .2s; flex: none; }
+button:active { transform: scale(.95); opacity: .85; } button:disabled { opacity: .45; }
+button.primary { background: var(--accent); color: #fff; } button.selected { background: var(--text); color: var(--background); } button.plain { background: none; padding: 4px; }
+button.destructive { color: var(--red); } button.block { width: 100%; padding: 14px; border-radius: 14px; }
+input[type=text], input[type=url], input[type=password], input[type=number], select { font: 400 17px -apple-system, system-ui, sans-serif; color: var(--text); background: var(--fill); border: 0; border-radius: 12px; padding: 12px; width: 100%; min-width: 0; outline: none; -webkit-user-select: text; user-select: text; }
+input:focus-visible, button:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) calc(var(--value, 50) * 1%), var(--fill) 0); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -11px; border-radius: 50%; background: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .3); }
+input[type=checkbox].switch { -webkit-appearance: none; appearance: none; width: 51px; height: 31px; border-radius: 16px; background: var(--fill); position: relative; transition: background .2s; margin: 0; flex: none; }
+input[type=checkbox].switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, .25); transition: transform .2s; }
+input[type=checkbox].switch:checked { background: var(--accent); } input[type=checkbox].switch:checked::after { transform: translateX(20px); }
+.segmented { display: flex; background: var(--fill); border-radius: 9px; padding: 2px; }
+.segmented button { flex: 1; border-radius: 7px; background: none; padding: 6px 4px; font-size: 13px; font-weight: 500; }
+.segmented button.selected { background: var(--background); color: var(--text); box-shadow: 0 2px 6px rgba(0, 0, 0, .15); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .segmented button.selected { background: #636366; } }
+.spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--secondary); animation: sonalex-spin .8s linear infinite; flex: none; }
+@keyframes sonalex-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

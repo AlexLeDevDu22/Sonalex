@@ -151,6 +151,9 @@ final class NowPlayingExport {
         case "artist":
             // sonalex://artist?id=<id>&name=<name> — an artist's online page (widget).
             if let id = params["id"], !id.isEmpty { AppRouter.shared.open(.onlineArtist(id: id, name: params["name"] ?? "")) }
+        case "extension":
+            // sonalex://extension/install?url=… and sonalex://extension/<id>?… (see extensions/README.md).
+            ExtensionStore.shared.open(url, params)
         case "jump":
             // sonalex://jump?id=<queue entry id> — a song of Up Next.
             if let id = params["id"].flatMap(UUID.init(uuidString:)) { player.jump(to: id) }
@@ -177,10 +180,10 @@ final class MenuBarController {
         }
         // The lock screen visualizer: this Mac's audio, or the playing device's through Connect.
         bridge.setBandsProvider {
-            (AmbilightAudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
+            (AudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
         }
         bridge.setSpectrumProvider {
-            (AmbilightAudioSink.shared.spectrum(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
+            (AudioSink.shared.spectrum(localDelay: EqualizerBars.outputDelay) ?? []).map { NSNumber(value: $0) }
         }
         let player = PlayerManager.shared
         update(track: player.current, isPlaying: player.isPlaying, elapsed: player.currentTime, duration: player.duration)

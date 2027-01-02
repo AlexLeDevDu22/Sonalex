@@ -57,6 +57,12 @@ struct AlbumView: View {
                     .listRowInsets(EdgeInsets(top: 16, leading: 20, bottom: 8, trailing: 20))
             }
 
+            if !loading {
+                ExtensionSections(place: "album", item: current)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets())
+            }
+
             if !more.isEmpty {
                 Shelf("More by \(current.albumArtistLine)") {
                     ForEach(more) { ItemCard(item: $0, width: 150, subtitle: $0.year.map(String.init) ?? "") }

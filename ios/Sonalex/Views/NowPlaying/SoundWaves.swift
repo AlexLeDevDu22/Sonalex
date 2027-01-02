@@ -138,9 +138,9 @@ struct SoundAura: View {
 /// The waves' state from one frame to the next: eased levels, beats, drift and colors.
 @MainActor
 private final class WaveMotion {
-    private var levels = [Double](repeating: 0, count: AmbilightAudioSink.spectrumBands)
+    private var levels = [Double](repeating: 0, count: AudioSink.spectrumBands)
     /// The levels blended with their neighbours: swells, no teeth.
-    private var soft = [Double](repeating: 0, count: AmbilightAudioSink.spectrumBands)
+    private var soft = [Double](repeating: 0, count: AudioSink.spectrumBands)
     private static let blend = (0...8).map { exp(-Double($0 * $0) / 12) }
     /// The cover's bottom edge.
     private var colors: [SIMD3<Double>] = []
@@ -166,7 +166,7 @@ private final class WaveMotion {
         let count = levels.count
         var target = [Double](repeating: 0, count: count)
         if playing, !still {
-            if let heard = AmbilightAudioSink.shared.spectrum(localDelay: EqualizerBars.outputDelay), heard.count == count {
+            if let heard = AudioSink.shared.spectrum(localDelay: EqualizerBars.outputDelay), heard.count == count {
                 // Contrast: what's steady stays low, what hits jumps out.
                 target = heard.map { min(1, 1.2 * pow(min(max($0, 0), 1), 1.4)) }
                 kick(t, dt, heard)

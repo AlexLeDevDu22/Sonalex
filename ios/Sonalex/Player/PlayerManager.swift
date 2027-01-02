@@ -91,6 +91,11 @@ private final class TrackItem: AVPlayerItem {
     }
 }
 
+extension Notification.Name {
+    /// Posted by PlayerManager when the track or play/pause state changes.
+    static let sonalexPlayerChanged = Notification.Name("sonalexPlayerChanged")
+}
+
 /// Owns the queue and a single AVQueuePlayer. The player always holds the current track plus the
 /// next one, so transitions are gapless and keep working with the screen locked.
 @Observable
@@ -1211,7 +1216,7 @@ final class PlayerManager {
             guard let url else { return nil }
             item = TrackItem(url: url, entry: entry, playSessionId: sid)
         }
-        AmbilightTap.attachIfEnabled(item)
+        AudioTap.attachIfEnabled(item)
         return item
     }
 
@@ -1767,7 +1772,7 @@ final class PlayerManager {
     }
 
     private func updateNowPlayingInfo() {
-        NotificationCenter.default.post(name: .musiquePlayerChanged, object: nil)
+        NotificationCenter.default.post(name: .sonalexPlayerChanged, object: nil)
         syncRemoteCommandState()
         guard let t = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -1819,7 +1824,7 @@ final class PlayerManager {
     }
 
     private func updateNowPlayingPlayback() {
-        NotificationCenter.default.post(name: .musiquePlayerChanged, object: nil)
+        NotificationCenter.default.post(name: .sonalexPlayerChanged, object: nil)
         guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         info[MPNowPlayingInfoPropertyPlaybackRate] = actualRate

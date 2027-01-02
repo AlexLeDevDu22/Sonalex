@@ -230,7 +230,7 @@ struct EqualizerBars: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: !animating)) { ctx in
             let t: Double = ctx.date.timeIntervalSinceReferenceDate
-            let live = animating ? AmbilightAudioSink.shared.bands(localDelay: Self.outputDelay) : nil
+            let live = animating ? AudioSink.shared.bands(localDelay: Self.outputDelay) : nil
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<4, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 1)

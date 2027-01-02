@@ -119,6 +119,17 @@ struct ItemMenu: View {
             }
         }
 
+        let added = ExtensionStore.shared.menuItems(for: item)
+        if !added.isEmpty {
+            Section {
+                ForEach(added) { ref in
+                    Button { ref.host.tapped(menuItem: ref.item.id, item: item) } label: {
+                        Label(ref.item.title, systemImage: ref.item.icon ?? "puzzlepiece.extension")
+                    }
+                }
+            }
+        }
+
         if let playlist {
             Section {
                 Button(role: .destructive) {

@@ -18,24 +18,14 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(entries, id: \.0) { title, icon, route in
-                    NavigationLink(value: route) {
-                        HStack(spacing: 14) {
-                            Image(systemName: icon)
-                                .font(.title3)
-                                .foregroundStyle(Color.appAccent)
-                                .frame(width: 30)
-                            Text(title)
-                                .font(.title3)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    NavigationLink(value: route) { row(title, icon) }
+                        .buttonStyle(.plain)
+                    Divider().padding(.leading, 44)
+                }
+
+                ForEach(ExtensionStore.shared.pages) { page in
+                    NavigationLink(value: Route.extensionPage(extension: page.ext, page: page.page)) { row(page.title, page.icon) }
+                        .buttonStyle(.plain)
                     Divider().padding(.leading, 44)
                 }
 
@@ -56,6 +46,26 @@ struct LibraryView: View {
             recent = (try? await JellyfinClient.shared.items(["IncludeItemTypes": "MusicAlbum", "SortBy": "DateCreated,SortName",
                                                               "SortOrder": "Descending", "Limit": "20"])) ?? recent
         }
+    }
+}
+
+extension LibraryView {
+    private func row(_ title: String, _ icon: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(Color.appAccent)
+                .frame(width: 30)
+            Text(title)
+                .font(.title3)
+                .foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 }
 

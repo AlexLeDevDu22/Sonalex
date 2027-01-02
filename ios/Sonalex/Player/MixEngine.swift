@@ -636,7 +636,7 @@ final class MixEngine {
             }
             let scale = 1 / Float(channels)
             for f in 0..<frames { mono[f] *= scale }
-            mono.withUnsafeBufferPointer { AmbilightAudioSink.shared.push($0, sampleRate: buffer.format.sampleRate) }
+            mono.withUnsafeBufferPointer { AudioSink.shared.push($0, sampleRate: buffer.format.sampleRate) }
         }
     }
 

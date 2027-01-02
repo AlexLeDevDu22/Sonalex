@@ -8,7 +8,6 @@ struct SonalexApp: App {
     @State private var router = AppRouter.shared
     @State private var favorites = FavoritesStore.shared
     @State private var toasts = ToastCenter.shared
-    @State private var ambilight = AmbilightClient.shared
 
     init() {
         // Artwork is cached on disk across launches.
@@ -25,7 +24,6 @@ struct SonalexApp: App {
                 .environment(router)
                 .environment(favorites)
                 .environment(toasts)
-                .environment(ambilight)
                 .tint(.appAccent)
         }
         .commands { PlaybackCommands() }
@@ -58,6 +56,7 @@ struct RootView: View {
             // Playlists at once from the device, then fresh (and their last use on every device).
             Task { await PlaylistStore.shared.refresh(force: true) }
             WidgetPublisher.shared.refreshHome(force: true)
+            ExtensionStore.shared.start()
             Community.shared.startPresence()
             await PlaylistNames.shared.load()
             await PlaylistSharing.shared.load()
@@ -71,6 +70,7 @@ struct RootView: View {
             if phase == .active, session.session != nil {
                 Task { await Community.shared.refreshRequests() }
                 Task { await PlaylistStore.shared.refresh() }
+                if !ExtensionStore.shared.records.isEmpty { Task { await ExtensionStore.shared.refreshCatalog() } }
                 WidgetPublisher.shared.refreshHome(force: true)
                 Community.shared.startPresence()
             } else if phase == .background {

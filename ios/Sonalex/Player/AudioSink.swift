@@ -6,9 +6,10 @@ import UIKit
 
 // MARK: - Sink (filled from the real-time audio thread)
 
-/// Thread-safe buffer of captured audio (mono Int16) plus a smoothed level for the UI glow.
-final class AmbilightAudioSink: @unchecked Sendable {
-    static let shared = AmbilightAudioSink()
+/// What the app hears of its own music: the spectrum for the visualizers, a smoothed level for the
+/// glow, and the sound itself (mono Int16) for the extensions allowed to stream it.
+final class AudioSink: @unchecked Sendable {
+    static let shared = AudioSink()
 
     struct Chunk {
         let samples: [Int16]
@@ -17,12 +18,11 @@ final class AmbilightAudioSink: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var chunks: [Chunk] = []
+    /// Captured audio waiting for each reader (an extension's stream). Nothing is kept without one.
+    private var readers: [UUID: [Chunk]] = [:]
     private var level: Double = 0
     private var bass: Double = 0
     private var lowpass: Double = 0
-    /// When false, captured audio is only metered (for the glow and visualizers), not queued.
-    private var queueing = false
 
     // 4-band analyzer for the visualizers (bass, low-mid, high-mid, treble).
     private var lp150: Double = 0
@@ -42,10 +42,18 @@ final class AmbilightAudioSink: @unchecked Sendable {
     private var lastSpectrumPush: TimeInterval = 0
     private var spectrumWasRemote = false
 
-    func setQueueing(_ on: Bool) {
+    /// From now on, keeps the captured audio for this reader (see `drain`), until `removeReader`.
+    func addReader() -> UUID {
+        let id = UUID()
         lock.lock()
-        queueing = on
-        if !on { chunks.removeAll() }
+        readers[id] = []
+        lock.unlock()
+        return id
+    }
+
+    func removeReader(_ id: UUID) {
+        lock.lock()
+        readers[id] = nil
         lock.unlock()
     }
 
@@ -126,10 +134,10 @@ final class AmbilightAudioSink: @unchecked Sendable {
         // Fast attack, slow release, like a VU meter.
         level = rms > level ? level + (rms - level) * 0.6 : level * 0.92
         bass = bassRms > bass ? bass + (bassRms - bass) * 0.7 : bass * 0.9
-        if queueing {
-            chunks.append(Chunk(samples: out, sampleRate: sampleRate, time: now))
+        for id in Array(readers.keys) {
+            readers[id]?.append(Chunk(samples: out, sampleRate: sampleRate, time: now))
             // Never hold more than ~3 s (e.g. while the socket reconnects).
-            if chunks.count > 400 { chunks.removeFirst(chunks.count - 400) }
+            if let n = readers[id]?.count, n > 400 { readers[id]?.removeFirst(n - 400) }
         }
         lock.unlock()
     }
@@ -191,18 +199,15 @@ final class AmbilightAudioSink: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Chunks captured before `deadline` (systemUptime), oldest first.
-    func drain(until deadline: TimeInterval) -> [Chunk] {
+    /// The reader's chunks captured before `deadline` (systemUptime), oldest first.
+    func drain(_ reader: UUID, until deadline: TimeInterval) -> [Chunk] {
         lock.lock()
         defer { lock.unlock() }
-        guard let cut = chunks.firstIndex(where: { $0.time > deadline }) else {
-            let all = chunks
-            chunks.removeAll()
-            return all
-        }
-        let ready = Array(chunks[..<cut])
-        chunks.removeFirst(cut)
-        return ready
+        guard let chunks = readers[reader] else { return [] }
+        let cut = chunks.firstIndex(where: { $0.time > deadline }) ?? chunks.count
+        guard cut > 0 else { return [] }
+        readers[reader] = Array(chunks[cut...])
+        return Array(chunks[..<cut])
     }
 
     /// (overall level, bass level), roughly 0…1, for the glow.
@@ -223,7 +228,7 @@ final class AmbilightAudioSink: @unchecked Sendable {
 // MARK: - Spectrum
 
 /// A real spectrum of the music: an FFT of the last 2048 samples every 512, folded into
-/// `AmbilightAudioSink.spectrumBands` log-spaced bars from 40 Hz to 16 kHz (0…1). The levels follow
+/// `AudioSink.spectrumBands` log-spaced bars from 40 Hz to 16 kHz (0…1). The levels follow
 /// the loudest bar (ceiling sinking 5 dB/s) so quiet and loud songs both fill the height, and a
 /// +4.5 dB/octave tilt lets the highs show next to the bass. Used under the sink's lock.
 private struct SpectrumAnalyzer {
@@ -240,7 +245,7 @@ private struct SpectrumAnalyzer {
     private var outReal = [Float](repeating: 0, count: SpectrumAnalyzer.size)
     private var outImag = [Float](repeating: 0, count: SpectrumAnalyzer.size)
     private var ceiling: Double = -30
-    private var levels = [Double](repeating: 0, count: AmbilightAudioSink.spectrumBands)
+    private var levels = [Double](repeating: 0, count: AudioSink.spectrumBands)
 
     /// Adds samples; one frame of levels per hop, with the offset (in `mono`) it ends at.
     mutating func feed(_ mono: UnsafeBufferPointer<Float>, rate: Double) -> [(offset: Int, levels: [Double])] {
@@ -267,7 +272,7 @@ private struct SpectrumAnalyzer {
         }
         vDSP_DFT_Execute(setup, inReal, inImag, &outReal, &outImag)
         let binHz = rate / Double(n)
-        let count = AmbilightAudioSink.spectrumBands
+        let count = AudioSink.spectrumBands
         let dt = Double(Self.hop) / rate
         var dbs = [Double](repeating: -120, count: count)
         var loudest = -120.0
@@ -338,7 +343,7 @@ private final class TapContext {
             for f in 0..<frames { scratch[f] *= inv }
         }
         scratch.withUnsafeBufferPointer { ptr in
-            AmbilightAudioSink.shared.push(UnsafeBufferPointer(rebasing: ptr[0..<frames]), sampleRate: sampleRate)
+            AudioSink.shared.push(UnsafeBufferPointer(rebasing: ptr[0..<frames]), sampleRate: sampleRate)
         }
     }
 }
@@ -386,8 +391,8 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrame
 
 /// Attaches / detaches the capture tap on the player's items.
 @MainActor
-enum AmbilightTap {
-    /// Every player item gets the tap: it feeds the visualizers, and Ambilight when it's on.
+enum AudioTap {
+    /// Every player item gets the tap: it feeds the visualizers and the extensions.
     static var enabled = true
 
     static func attachIfEnabled(_ item: AVPlayerItem) {
@@ -420,101 +425,5 @@ enum AmbilightTap {
 
     static func detach(_ item: AVPlayerItem) {
         item.audioMix = nil
-    }
-}
-
-// MARK: - WebSocket streamer
-
-/// Sends the captured audio to `ws://mac:8787/api/audio`, delayed by the output latency so the
-/// lights land exactly with what is heard (AirPods included).
-@MainActor
-final class AmbilightAudioStreamer {
-    private var socket: URLSessionWebSocketTask?
-    private var loop: Task<Void, Never>?
-    private var sentRate: Double = 0
-    private var backoff: Double = 0.5
-    private(set) var isRunning = false
-
-    func start(base: String, token: String) {
-        guard !isRunning else { return }
-        isRunning = true
-        AmbilightAudioSink.shared.setQueueing(true)
-        loop = Task { [weak self] in await self?.run(base: base, token: token) }
-    }
-
-    func stop() {
-        isRunning = false
-        loop?.cancel()
-        loop = nil
-        socket?.cancel(with: .normalClosure, reason: nil)
-        socket = nil
-        AmbilightAudioSink.shared.setQueueing(false)
-    }
-
-    private func outputDelay() -> TimeInterval {
-        let s = AVAudioSession.sharedInstance()
-        return min(max(s.outputLatency + s.ioBufferDuration, 0), 0.5)
-    }
-
-    private func connect(base: String, token: String, rate: Double) -> URLSessionWebSocketTask? {
-        let wsBase = base.replacingOccurrences(of: "http://", with: "ws://").replacingOccurrences(of: "https://", with: "wss://")
-        var c = URLComponents(string: wsBase + "/api/audio")
-        c?.queryItems = [URLQueryItem(name: "sample_rate", value: "\(Int(rate))"),
-                         URLQueryItem(name: "name", value: UIDevice.current.name),
-                         URLQueryItem(name: "token", value: token)]
-        guard let url = c?.url else { return nil }
-        var req = URLRequest(url: url)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let task = URLSession.shared.webSocketTask(with: req)
-        task.resume()
-        return task
-    }
-
-    private func run(base: String, token: String) async {
-        var delay = outputDelay()
-        var lastDelayCheck = Date()
-        while !Task.isCancelled {
-            if Date().timeIntervalSince(lastDelayCheck) > 2 {
-                delay = outputDelay()
-                lastDelayCheck = Date()
-            }
-            let due = AmbilightAudioSink.shared.drain(until: ProcessInfo.processInfo.systemUptime - delay)
-            if !due.isEmpty {
-                do {
-                    try await send(due, base: base, token: token)
-                    backoff = 0.5
-                } catch {
-                    // Drop the socket and retry quietly with a growing pause.
-                    socket?.cancel(with: .goingAway, reason: nil)
-                    socket = nil
-                    try? await Task.sleep(for: .seconds(backoff))
-                    backoff = min(backoff * 2, 8)
-                    continue
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
-    private func send(_ chunks: [AmbilightAudioSink.Chunk], base: String, token: String) async throws {
-        for chunk in chunks {
-            if socket == nil {
-                socket = connect(base: base, token: token, rate: chunk.sampleRate)
-                sentRate = chunk.sampleRate
-            } else if chunk.sampleRate != sentRate {
-                try await socket?.send(.string("{\"sample_rate\": \(Int(chunk.sampleRate))}"))
-                sentRate = chunk.sampleRate
-            }
-            guard let socket else { return }
-            // ~20 ms per message.
-            let step = max(Int(chunk.sampleRate / 50), 160)
-            var start = 0
-            while start < chunk.samples.count {
-                let end = min(start + step, chunk.samples.count)
-                let data = chunk.samples[start..<end].withUnsafeBufferPointer { Data(buffer: $0) }
-                try await socket.send(.data(data))
-                start = end
-            }
-        }
     }
 }

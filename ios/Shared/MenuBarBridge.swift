@@ -18,7 +18,7 @@ public protocol MenuBarBridge: NSObjectProtocol {
     /// Mac or, through Connect, on the iPhone. Empty when there's nothing to show. Polled per frame
     /// by the lock screen visualizer.
     func setBandsProvider(_ provider: @escaping () -> [NSNumber])
-    /// The live spectrum (AmbilightAudioSink.spectrumBands bars, low → high, 0…1) of what plays
+    /// The live spectrum (AudioSink.spectrumBands bars, low → high, 0…1) of what plays
     /// now, same sources as the bands. Empty when there's none (e.g. the iPhone runs an older build).
     func setSpectrumProvider(_ provider: @escaping () -> [NSNumber])
 }

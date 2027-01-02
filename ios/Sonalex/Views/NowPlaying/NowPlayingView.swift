@@ -7,7 +7,6 @@ struct NowPlayingView: View {
 
     @Environment(PlayerManager.self) private var player
     @Environment(FavoritesStore.self) private var favorites
-    @Environment(AmbilightClient.self) private var ambi
     @Environment(\.dismiss) private var dismiss
 
     @State private var mode: Mode = .artwork
@@ -69,6 +68,7 @@ struct NowPlayingView: View {
                 AmbientGlowOverlay()
             }
         }
+        .overlay { ExtensionOverlays() }
         .environment(\.colorScheme, .dark)
         .statusBarHidden(false)
         .task(id: player.current?.id) {
@@ -271,30 +271,14 @@ struct NowPlayingView: View {
             AirPlayButton()
                 .frame(width: 44, height: 44)
             DevicePickerButton()
-            if ambi.reachable && ambi.isPaired {
+            if !ExtensionStore.shared.playerButtons.isEmpty {
                 Spacer()
-                lightsButton
+                ExtensionPlayerButtons()
             }
             Spacer()
             modeButton(.queue, on: "list.bullet", off: "list.bullet")
         }
         .padding(.horizontal, 20)
-    }
-
-    /// One tap: "Lumières sur la musique" on the Mac's Ambilight.
-    private var lightsButton: some View {
-        let on = ambi.musicActive
-        return Button { ambi.setMusicMode(!on) } label: {
-            Image(systemName: on ? "lightbulb.led.fill" : "lightbulb.led")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(on ? Color.black.opacity(0.75) : Color.white.opacity(0.75))
-                .frame(width: 40, height: 40)
-                .background(Circle().fill(.white.opacity(on ? 0.9 : 0)))
-                .symbolEffect(.bounce, value: on)
-        }
-        .buttonStyle(PressableStyle(scale: 0.88))
-        .sensoryFeedback(.impact(weight: .medium), trigger: on)
-        .transition(.scale.combined(with: .opacity))
     }
 
     private func modeButton(_ target: Mode, on: String, off: String) -> some View {

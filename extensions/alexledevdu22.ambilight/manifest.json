@@ -1,0 +1,24 @@
+{
+  "id": "alexledevdu22.ambilight",
+  "name": "Ambilight",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "The LED strip and the mouse of your Mac follow the music, in the colors of the cover. Needs the Ambilight server running on the Mac.",
+  "author": { "name": "AlexLeDevDu22", "url": "https://github.com/AlexLeDevDu22" },
+  "homepage": "https://github.com/AlexLeDevDu22/Sonalex/tree/main/extensions/alexledevdu22.ambilight",
+  "license": "MIT",
+  "icon": { "symbol": "lightbulb.led.fill", "colors": ["#ff4d6d", "#7b5cff", "#2f80ff"] },
+  "platforms": ["ios", "mac"],
+  "background": "background.js",
+  "permissions": ["player.read", "audio.stream"],
+  "hosts": ["local"],
+  "bonjour": ["_ambilight._tcp"],
+  "contributes": {
+    "pages": [
+      { "id": "lights", "title": "Lights", "icon": "lightbulb.led.fill", "file": "lights.html", "visible": false }
+    ],
+    "playerButtons": [
+      { "id": "music", "title": "Lights to the Music", "icon": "lightbulb.led", "activeIcon": "lightbulb.led.fill", "visible": false }
+    ]
+  }
+}

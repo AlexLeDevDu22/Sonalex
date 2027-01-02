@@ -1,0 +1,62 @@
+name: iOS and Mac app
+
+# Compiles the app for iPhone and Mac (without signing) and tests the extensions' engine.
+on:
+  push:
+    branches: [main, extensions]
+    paths: ["ios/**", "extensions/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Extensions engine
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: ios/scripts/ci-log.sh swiftc -o "$RUNNER_TEMP/engine" ios/Tests/extensions/main.swift ios/Sonalex/Extensions/ExtensionManifest.swift ios/Sonalex/Extensions/ExtensionWorker.swift
+      - name: Test
+        run: ios/scripts/ci-log.sh "$RUNNER_TEMP/engine" "$GITHUB_WORKSPACE"
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iPhone
+            destination: generic/platform=iOS Simulator
+          - name: Mac
+            destination: generic/platform=macOS,variant=Mac Catalyst
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen
+      - name: Build
+        run: |
+          ios/scripts/ci-log.sh xcodebuild build -project ios/Sonalex.xcodeproj -scheme Sonalex \
+            -destination '${{ matrix.destination }}' -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+      - name: Check the extensions' files are in the app
+        run: |
+          find "$RUNNER_TEMP/build/Build/Products" -name 'extension-runtime.js' -o -name 'extension-style.css' | tee found.txt
+          test "$(grep -c . found.txt)" -ge 2
+      # GitHub only keeps ten errors a step.
+      - name: More errors
+        if: failure()
+        run: sed -n '11,20p' "$RUNNER_TEMP/errors.txt"
+      - name: Even more errors
+        if: failure()
+        run: sed -n '21,30p' "$RUNNER_TEMP/errors.txt"

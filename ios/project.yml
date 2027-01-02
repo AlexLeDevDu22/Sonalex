@@ -60,8 +60,28 @@ targets:
         # makes iOS ignore NSAllowsArbitraryLoads, which would block a public http:// address.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Sonalex connects to your Jellyfin server on your network, and can find Ambilight lights there to sync with the music.
-        NSBonjourServices: [_ambilight._tcp]
+        NSLocalNetworkUsageDescription: Sonalex connects to your Jellyfin server on your network, and the extensions you install can find devices there (lights, speakers…).
+        # iOS only finds the service types listed here: the ones the extensions may look for. An
+        # extension that needs another one has to ask for it to be added (see extensions/README.md).
+        NSBonjourServices:
+          - _ambilight._tcp
+          - _hue._tcp
+          - _wled._tcp
+          - _nanoleafapi._tcp
+          - _elg._tcp
+          - _home-assistant._tcp
+          - _googlecast._tcp
+          - _airplay._tcp
+          - _sonos._tcp
+          - _spotify-connect._tcp
+          - _esphomelib._tcp
+          - _mqtt._tcp
+          - _hap._tcp
+          - _matter._tcp
+          - _osc._udp
+          - _http._tcp
+          - _https._tcp
+          - _ws._tcp
         # sonalex:// (Atoll, scripts…; musique:// for what was set up before the new name), for every
         # platform of the target: iPhone AND Mac Catalyst.
         # Sonalex/Info.plist is generated from these properties by xcodegen *and* committed:

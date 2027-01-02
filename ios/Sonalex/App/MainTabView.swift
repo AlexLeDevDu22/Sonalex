@@ -3,8 +3,8 @@ import SwiftUI
 struct MainTabView: View {
     @Environment(PlayerManager.self) private var player
     @Environment(AppRouter.self) private var router
-    @Environment(AmbilightClient.self) private var ambi
     @Namespace private var nowPlayingNamespace
+    @State private var lastPage: ExtensionStore.PageRef?
 
     var body: some View {
         @Bindable var player = player
@@ -19,10 +19,11 @@ struct MainTabView: View {
             Tab("Library", systemImage: "square.stack.fill", value: AppTab.library) {
                 stack(.library) { LibraryView() }
             }
-            // Only when the Ambilight server on the Mac answers (or while you're on the page).
-            if ambi.reachable || router.tab == .lights {
-                Tab("Lights", systemImage: "lightbulb.led.fill", value: AppTab.lights) {
-                    stack(.lights) { LightsView() }
+            // The page of an extension, if the user gave it a tab and it has something to show (or
+            // while you're on it).
+            if let page = ExtensionStore.shared.tabPage ?? (router.tab == .extensionPage ? lastPage : nil) {
+                Tab(page.title, systemImage: page.icon, value: AppTab.extensionPage) {
+                    stack(.extensionPage) { ExtensionPageView(ext: page.ext, page: page.page).id(page.id) }
                 }
             }
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
@@ -37,9 +38,11 @@ struct MainTabView: View {
                 .navigationTransition(.zoom(sourceID: "nowPlayingArtwork", in: nowPlayingNamespace))
         }
         .addToPlaylistPresenter(inNowPlaying: false)
+        .extensionInstaller()
+        .onChange(of: ExtensionStore.shared.tabPage, initial: true) { _, page in if let page { lastPage = page } }
+        .overlay { ExtensionOverlays() }
         .overlay { ToastOverlay() }
         .task {
-            ambi.start()
             ConnectManager.shared.start()
         }
     }
@@ -83,6 +86,9 @@ struct RouteView: View {
         case .friends: FriendsView()
         case .accessRequests: AccessRequestsView()
         case .friend(let id, let name): FriendProfileView(userId: id, name: name)
+        case .extensions: ExtensionsView()
+        case .extensionDetail(let id): ExtensionDetailView(id: id)
+        case .extensionPage(let ext, let page): ExtensionPageView(ext: ext, page: page)
         }
     }
 }

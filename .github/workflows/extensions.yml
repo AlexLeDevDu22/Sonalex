@@ -1,0 +1,43 @@
+name: Extensions
+
+# Checks the extensions proposed by the community: their manifests, and that what will be
+# downloaded (dist/, registry.json) is exactly what the sources make. Nothing of them is run.
+on:
+  push:
+    branches: [main, extensions]
+    paths: ["extensions/**", ".github/workflows/extensions.yml"]
+  pull_request:
+    paths: ["extensions/**", ".github/workflows/extensions.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The tool of the main branch when there is one: a pull request can't change its own judge.
+      - name: Get the tool
+        run: |
+          git show origin/main:extensions/sonalex-ext.py > "$RUNNER_TEMP/tool.py" 2>/dev/null || cp extensions/sonalex-ext.py "$RUNNER_TEMP/tool.py"
+          cp "$RUNNER_TEMP/tool.py" extensions/sonalex-ext.py
+      - run: python3 -I extensions/sonalex-ext.py build --verify
+      - name: The author owns what they change
+        if: github.event_name == 'pull_request'
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          OWNER: ${{ github.repository_owner }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          author=$(echo "$AUTHOR" | tr 'A-Z' 'a-z'); owner=$(echo "$OWNER" | tr 'A-Z' 'a-z')
+          [ "$author" = "$owner" ] && exit 0
+          git diff --name-only "$BASE"...HEAD | while read -r file; do
+            case "$file" in
+              extensions/registry.json | "extensions/$author."*/* | "extensions/dist/$author."*) ;;
+              *) echo "::error::$file: an extension is called <your GitHub name>.<name>, and a pull request only changes yours"; exit 1 ;;
+            esac
+          done

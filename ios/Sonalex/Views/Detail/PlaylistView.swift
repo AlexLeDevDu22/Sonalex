@@ -106,6 +106,12 @@ struct PlaylistView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 16, leading: 20, bottom: 20, trailing: 20))
             }
+
+            if !loading && search.isEmpty {
+                ExtensionSections(place: "playlist", item: playlist)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets())
+            }
         }
         .listStyle(.plain)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in playlist")

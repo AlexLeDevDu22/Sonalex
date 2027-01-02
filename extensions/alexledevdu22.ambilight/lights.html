@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lights</title>
+<link rel="stylesheet" href="/sonalex.css">
+<link rel="stylesheet" href="lights.css">
+</head>
+<body>
+<svg class="symbols" aria-hidden="true">
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.6 6.6a8 8 0 1 0 10.8 0" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-mac" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 20h6M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.1 1 1.8h6c0-.7.4-1.3 1-1.8A7 7 0 0 0 12 2zM9.3 18.3h5.4M10.2 21h3.6" fill="url(#bulb-colors)" stroke="url(#bulb-colors)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <linearGradient id="bulb-colors" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff4d6d"/><stop offset=".55" stop-color="#8a5cff"/><stop offset="1" stop-color="#2f80ff"/></linearGradient>
+</svg>
+
+<header>
+  <button id="pill"><i></i><span></span></button>
+  <p id="banner" hidden></p>
+</header>
+
+<main id="find" class="narrow stack" hidden>
+  <section class="card">
+    <div class="row"><div class="spinner"></div><div class="grow"><h3>Looking for your Mac…</h3><p class="caption">The Mac and this device must be on the same network.</p></div></div>
+    <div id="macs" class="list"></div>
+  </section>
+  <section class="card">
+    <h3>Mac Address</h3>
+    <p class="caption">Shown on the Mac in Advanced Settings › Connected Devices.</p>
+    <form id="manual" class="row"><input type="text" inputmode="url" placeholder="192.168.1.25:8787" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Mac address"><button class="primary">OK</button></form>
+    <p class="error" hidden></p>
+  </section>
+  <button id="find-cancel" hidden>Cancel</button>
+</main>
+
+<main id="offline" class="narrow stack" hidden>
+  <section class="card">
+    <div class="row"><svg class="big"><use href="#i-mac"/></svg><div class="grow"><h3></h3><p class="caption">Check that the Mac is on, on the same network, and that Ambilight is running.</p></div></div>
+    <div class="row"><button class="primary" data-do="retry">Try Again</button><button data-other>Other Mac</button></div>
+  </section>
+</main>
+
+<main id="pairing" class="narrow stack" hidden>
+  <section class="card center">
+    <svg class="bulb"><use href="#i-bulb"/></svg>
+    <h2></h2>
+    <p class="secondary"></p>
+    <label id="code" hidden><input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="4" aria-label="Code"><span></span><span></span><span></span><span></span></label>
+    <button id="pair" class="primary block">Pair</button>
+    <p class="error" hidden></p>
+    <button id="again" class="plain secondary" hidden>Get a New Code</button>
+  </section>
+</main>
+
+<main id="controls" hidden>
+  <p id="sleep" hidden>Your Mac is asleep. The lights will come back on their own.</p>
+  <div class="columns">
+    <div class="stack">
+      <section class="card">
+        <canvas id="strip"></canvas>
+        <div class="row">
+          <div id="mouse"><i></i><b></b></div>
+          <div class="grow"><h3 id="on"></h3><p id="status" class="caption"></p></div>
+          <button id="power" aria-label="Power"><svg><use href="#i-power"/></svg></button>
+        </div>
+      </section>
+      <section class="card">
+        <label class="row"><svg class="icon"><use href="#i-wave"/></svg><span class="grow"><h3>Lights to the Music</h3><p class="caption">The lights follow what the app plays, in the colors of the cover.</p></span><input type="checkbox" class="switch" id="music"></label>
+        <div id="song" class="row" hidden><img alt=""><div class="grow"><p class="caption"></p><p class="title"></p></div><div id="levels"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+      </section>
+    </div>
+    <div class="stack">
+      <section class="card">
+        <h2>Strip</h2>
+        <div id="modes" class="segmented"></div>
+        <div id="effects" class="scroll"></div>
+        <div id="colors" class="row" hidden><label>Bottom <input type="color"></label><label>Top <input type="color"></label></div>
+        <div id="palettes" class="scroll"></div>
+        <div class="row secondary"><svg class="small"><use href="#i-sun"/></svg><input type="range" id="brightness" min="0.05" max="1" step="0.01" aria-label="Brightness"><svg class="icon"><use href="#i-sun"/></svg></div>
+      </section>
+      <details class="card">
+        <summary>Mouse</summary>
+        <label class="row"><span class="grow">On</span><input type="checkbox" class="switch" id="mouse-on"></label>
+        <div id="mouse-modes" class="segmented"></div>
+        <div id="mouse-effects" class="scroll"></div>
+      </details>
+      <details class="card">
+        <summary>Settings</summary>
+        <label>Music Sensitivity<input type="range" id="sensitivity" min="0.3" max="2.5" step="0.01"></label>
+        <label>Scene Speed<input type="range" id="speed" min="0" max="1" step="0.01"></label>
+        <div class="row"><span class="grow" id="computer"></span><span class="secondary" id="address"></span></div>
+        <div class="row"><button data-other>Other Mac</button><button class="destructive" id="forget">Forget This Mac</button></div>
+      </details>
+    </div>
+  </div>
+</main>
+<script src="lights.js"></script>
+</body>
+</html>

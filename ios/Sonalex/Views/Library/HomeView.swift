@@ -118,6 +118,7 @@ struct HomeView: View {
                             ForEach(model.rediscover.dropFirst(4)) { ItemCard(item: $0) }
                         }
                     }
+                    ExtensionSections(place: "home")
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 30)
@@ -366,6 +367,9 @@ struct ProfileMenu: View {
                     }
                     Button { showDownloads = true } label: {
                         Label("Downloads…", systemImage: "arrow.down.circle")
+                    }
+                    Button { router.open(.extensions) } label: {
+                        Label("Extensions", systemImage: "puzzlepiece.extension")
                     }
                     if ServerFeatures.shared.accounts {
                         Button { router.open(.friends) } label: {

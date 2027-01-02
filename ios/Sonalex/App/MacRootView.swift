@@ -7,16 +7,16 @@ import UIKit
 /// lyrics / queue in a panel on the right. Every page and the whole engine are the iPhone ones.
 struct MacRootView: View {
     enum Section: Hashable {
-        case home, new, lights, search, friends
+        case home, new, search, friends, extensions
         case artists, albums, songs, favorites, downloaded, genres
         case playlist(Item)
+        case extensionPage(extension: String, page: String)
     }
 
     enum Panel { case lyrics, queue }
 
     @Environment(PlayerManager.self) private var player
     @Environment(AppRouter.self) private var router
-    @Environment(AmbilightClient.self) private var ambi
 
     @State private var selection: Section? = .home
     @State private var panel: Panel? = nil
@@ -66,10 +66,11 @@ struct MacRootView: View {
                 .appEnvironment()
         }
         .addToPlaylistPresenter(inNowPlaying: false)
+        .extensionInstaller()
+        .overlay { ExtensionOverlays() }
         .overlay { ToastOverlay() }
         .task {
             router.tab = .mac
-            ambi.start()
             ConnectManager.shared.start()
             NowPlayingExport.shared.startListeningForCommands()
             MenuBarController.shared.start()
@@ -88,9 +89,6 @@ struct MacRootView: View {
                 Label("Search", systemImage: "magnifyingglass").tag(Section.search)
                 Label("Home", systemImage: "house").tag(Section.home)
                 Label("New", systemImage: "square.grid.2x2").tag(Section.new)
-                if ambi.reachable {
-                    Label("Lights", systemImage: "lightbulb.led").tag(Section.lights)
-                }
             }
             SwiftUI.Section("Library") {
                 Label("Artists", systemImage: "music.microphone").tag(Section.artists)
@@ -99,6 +97,13 @@ struct MacRootView: View {
                 Label("Favorites", systemImage: "star").tag(Section.favorites)
                 Label("Downloaded", systemImage: "arrow.down.circle").tag(Section.downloaded)
                 Label("Genres", systemImage: "guitars").tag(Section.genres)
+            }
+            SwiftUI.Section("Extensions") {
+                ForEach(ExtensionStore.shared.pages) { page in
+                    Label(page.title, systemImage: page.icon)
+                        .tag(Section.extensionPage(extension: page.ext, page: page.page))
+                }
+                Label("Browse Extensions", systemImage: "puzzlepiece.extension").tag(Section.extensions)
             }
             if ServerFeatures.shared.accounts {
                 SwiftUI.Section("Server") {
@@ -127,7 +132,8 @@ struct MacRootView: View {
         switch section {
         case .home: HomeView()
         case .new: NewView()
-        case .lights: LightsView()
+        case .extensions: ExtensionsView()
+        case .extensionPage(let ext, let page): ExtensionPageView(ext: ext, page: page)
         case .search: SearchView()
         case .artists: ArtistsView()
         case .albums: AlbumsView()
@@ -200,6 +206,7 @@ struct MacPlayerBar: View {
                 .frame(width: 100)
                 .tint(.secondary)
             DevicePickerButton(tint: .secondary)
+            ExtensionPlayerButtons(style: .bar)
             panelButton(.lyrics, systemImage: "quote.bubble")
             panelButton(.queue, systemImage: "list.bullet")
         }
@@ -335,7 +342,7 @@ private struct LCDArtwork: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { _ in
-            let bass = live ? (AmbilightAudioSink.shared.bands(localDelay: EqualizerBars.outputDelay)?.first ?? 0) : 0
+            let bass = live ? (AudioSink.shared.bands(localDelay: EqualizerBars.outputDelay)?.first ?? 0) : 0
             ZStack {
                 ArtworkView(item: track, points: 46, cornerRadius: 7)
                 if buffering {
@@ -365,7 +372,7 @@ private struct LCDBackground: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            let heard = live ? AmbilightAudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) : nil
+            let heard = live ? AudioSink.shared.bands(localDelay: EqualizerBars.outputDelay) : nil
             let bands = heard?.count == 4 ? heard ?? [] : [0, 0, 0, 0]
             ZStack {
                 Color.primary.opacity(0.04)

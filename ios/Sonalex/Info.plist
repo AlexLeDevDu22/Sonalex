@@ -46,9 +46,26 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ambilight._tcp</string>
+		<string>_hue._tcp</string>
+		<string>_wled._tcp</string>
+		<string>_nanoleafapi._tcp</string>
+		<string>_elg._tcp</string>
+		<string>_home-assistant._tcp</string>
+		<string>_googlecast._tcp</string>
+		<string>_airplay._tcp</string>
+		<string>_sonos._tcp</string>
+		<string>_spotify-connect._tcp</string>
+		<string>_esphomelib._tcp</string>
+		<string>_mqtt._tcp</string>
+		<string>_hap._tcp</string>
+		<string>_matter._tcp</string>
+		<string>_osc._udp</string>
+		<string>_http._tcp</string>
+		<string>_https._tcp</string>
+		<string>_ws._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Sonalex connects to your Jellyfin server on your network, and can find Ambilight lights there to sync with the music.</string>
+	<string>Sonalex connects to your Jellyfin server on your network, and the extensions you install can find devices there (lights, speakers…).</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
