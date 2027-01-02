@@ -72,8 +72,8 @@ function paletteColors() {
 
 const authorization = () => (token ? { Authorization: `Bearer ${token}` } : {});
 
-async function fetchInfo(address, withToken) {
-  const r = await net.fetch(`${address}/api/info`, { timeout: 3, headers: withToken ? authorization() : {} });
+async function fetchInfo(address, withToken, timeout = 3) {
+  const r = await net.fetch(`${address}/api/info`, { timeout, headers: withToken ? authorization() : {} });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
@@ -182,7 +182,7 @@ function forgetToken() {
 }
 
 async function connectTo(address, name) {
-  const i = await fetchInfo(address, false);
+  const i = await fetchInfo(address, false, 8);
   if (address !== base) forgetToken();
   await setBase(address, name);
   info = token ? await fetchInfo(address, true) : i;
@@ -391,13 +391,17 @@ runtime.expose({
   async connect(name) {
     const address = await resolve(name);
     if (!address) throw new Error('Can’t reach this Mac.');
-    try { await connectTo(address, name); } catch { throw new Error('Can’t reach this Mac.'); }
+    try { await connectTo(address, name); } catch (error) {
+      console.warn('connect:', error.message);
+      throw new Error('Can’t reach this Mac.');
+    }
   },
   async connectManually(text) {
     let address = text.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//.test(address)) address = `http://${address}`;
     if (!/:\d+$/.test(address)) address += ':8787';
     try { await connectTo(address, null); } catch (error) {
+      console.warn('connect:', error.message);
       throw new Error(error.code === 'host' ? 'Only an address of your local network works here.' : 'Can’t reach this Mac.');
     }
   },

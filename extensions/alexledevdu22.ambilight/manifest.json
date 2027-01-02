@@ -1,7 +1,7 @@
 {
   "id": "alexledevdu22.ambilight",
   "name": "Ambilight",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 1,
   "description": "The LED strip and the mouse of your Mac follow the music, in the colors of the cover. Needs the Ambilight server running on the Mac.",
   "author": { "name": "AlexLeDevDu22", "url": "https://github.com/AlexLeDevDu22" },
