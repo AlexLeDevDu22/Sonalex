@@ -1,6 +1,6 @@
 # Privacy – Sonalex
 
-*Last updated: November 7, 2026*
+*Last updated: January 2, 2027*
 
 **In short: Sonalex collects no data.** There is no Sonalex account, no ads, no analytics and no
 tracking. The app only talks to the servers you choose.
@@ -32,8 +32,20 @@ developer of Sonalex: they are responsible for them.
 
 ## Local network
 
-On iPhone and iPad, the app asks for local network access to reach a server at home, and to find
-Ambilight lights to sync with the music.
+On iPhone and iPad, the app asks for local network access to reach a server at home, and for the
+extensions you install that talk to devices there (lights, speakers…).
+
+## Extensions
+
+Extensions are optional, made by the community, and off until you install one. The list of available
+extensions and their files are downloaded from GitHub, which sees your IP address like any website; the
+app asks for the list when you open the Extensions page and, if you have installed some, from time to
+time to update them.
+
+Before installing one, the app shows what it asks for: what it may see (the song playing, your library…)
+and the addresses it may send data to. You can take each permission back. An extension never gets your
+password, your Jellyfin session or your server's address. What it does with what you allow is its
+author's responsibility. Removing it erases everything it kept on the device.
 
 ## Contact
 

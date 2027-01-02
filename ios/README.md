@@ -53,7 +53,7 @@ The `sonalex://` scheme is declared in `project.yml` and in `Sonalex/Info.plist`
 | `Sonalex/API` | `JellyfinClient` (Jellyfin REST), `SonalexAPI` + `ServerFeatures` (Sonalex server), `ResponseCache` (disk cache of responses), models, session |
 | `Sonalex/Player` | `PlayerManager` (`AVQueuePlayer`, gapless, background, lock screen, persisted queue), `MixEngine` (AVAudioEngine: the Mix pieces back to back), `ConnectManager`, `OfflineStore` (downloads), `NowPlayingExport` (Mac) |
 | `Sonalex/App` | entry point, tabs (iPhone) and Mac window, routing, stores (favorites, images, toasts), `AppInfo` |
-| `Sonalex/Ambilight` | Ambilight lights of a Mac on the network: Bonjour discovery, pairing, live audio streaming |
+| `Sonalex/Extensions` | Community extensions ([protocol](../extensions/README.md)): catalog, permissions, JavaScript machine, web pages, network |
 | `Sonalex/Views` | the screens |
 | `SonalexMenuBar` | the Mac menu bar icon (AppKit plug-in, loaded by the Catalyst app) |
 | `SonalexWidgets`, `WidgetShared` | the widgets (WidgetKit) and what the app hands them: JSON + pictures in the App Group, written by `App/WidgetPublisher.swift`; their buttons run in the app (`AudioPlaybackIntent`) |
