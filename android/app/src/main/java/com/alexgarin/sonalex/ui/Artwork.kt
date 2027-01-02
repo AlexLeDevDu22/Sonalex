@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** Square artwork with placeholder, fade-in and memory/disk cache. Fills its frame. */
@@ -155,58 +156,101 @@ data class ArtworkPalette(
                 colors += Color(r.coerceIn(0.0, 1.0).toFloat(), g.coerceIn(0.0, 1.0).toFloat(), b.coerceIn(0.0, 1.0).toFloat())
             }
             val avg = Color((sr / 9 * 0.8).toFloat(), (sg / 9 * 0.8).toFloat(), (sb / 9 * 0.8).toFloat())
-            val square = pixels(source)
+            val square = pixels(source, SIDE)
             return ArtworkPalette(colors, avg, rim(square))
         }
 
         private const val SIDE = 64
 
-        /** The cover as SIDE × SIDE pixels, cropped like on screen. */
-        private fun pixels(source: Bitmap): IntArray {
+        /** The cover as n × n pixels, cropped like on screen. */
+        private fun pixels(source: Bitmap, n: Int): IntArray {
             val s = min(source.width, source.height)
-            val crop = Bitmap.createBitmap(source, (source.width - s) / 2, (source.height - s) / 2, s, s)
-            return IntArray(SIDE * SIDE).also { Bitmap.createScaledBitmap(crop, SIDE, SIDE, true).getPixels(it, 0, SIDE, 0, 0, SIDE, SIDE) }
+            var square = Bitmap.createBitmap(source, (source.width - s) / 2, (source.height - s) / 2, s, s)
+            // By halves: shrunk at once, a detailed cover would keep stray pixels.
+            while (square.width >= n * 2) square = Bitmap.createScaledBitmap(square, square.width / 2, square.width / 2, true)
+            return IntArray(n * n).also { Bitmap.createScaledBitmap(square, n, n, true).getPixels(it, 0, n, 0, 0, n, n) }
         }
 
-        /** The cover at the center (half the width), its edge pixels stretched outwards all around. */
-        fun spread(source: Bitmap): ImageBitmap = spread(pixels(source))
+        private const val SPREAD_SIDE = 128
+        /** Blurs prepared for each edge, from none to the one of the far corners. */
+        private const val LEVELS = 12
+        /** The corners' distance, in halves of the cover. */
+        private const val FARTHEST = 1.42f
 
-        /** Same as iOS's `ArtworkPalette.stretched`. */
-        private fun spread(px: IntArray): ImageBitmap {
-            val n = SIDE
+        private fun channel(p: Int, c: Int) = ((p shr (16 - 8 * c)) and 0xff) / 255f
+
+        /**
+         * The cover at the center (half the width), its edges stretched outwards all around. Right at
+         * the edge the colors are the cover's own; they melt into each other quickly as they go out, so
+         * that a detailed cover gives soft light, not streaks. Same as iOS's `CoverSpread`.
+         */
+        fun spread(source: Bitmap): ImageBitmap {
+            val n = SPREAD_SIDE
+            val px = pixels(source, n)
             val m = n / 2
             val total = n + 2 * m
-            fun channel(p: Int, c: Int) = ((p shr (16 - 8 * c)) and 0xff) / 255f
+            val left = blurs { depth, i -> px[i * n + depth] }
+            val right = blurs { depth, i -> px[i * n + n - 1 - depth] }
+            val top = blurs { depth, i -> px[depth * n + i] }
+            val bottom = blurs { depth, i -> px[(n - 1 - depth) * n + i] }
             val mean = FloatArray(3) { c -> px.fold(0f) { a, p -> a + channel(p, c) } / px.size }
-            val top = max(mean.max(), 0.02f)
+            val brightest = max(mean.max(), 0.02f)
             val out = IntArray(total * total)
-            val a = FloatArray(3)
-            val b = FloatArray(3)
+            val color = FloatArray(3)
             for (y in 0 until total) for (x in 0 until total) {
                 val sx = (x - m).coerceIn(0, n - 1)
                 val sy = (y - m).coerceIn(0, n - 1)
                 val dx = abs(x - m - sx).toFloat()
                 val dy = abs(y - m - sy).toFloat()
                 if (dx == 0f && dy == 0f) { out[y * total + x] = px[sy * n + sx]; continue }
-                // The further out, the softer along the edge: no streaks.
                 val far = kotlin.math.hypot(dx, dy) / m
-                val w = (far * m * 0.35f).toInt()
-                a.fill(0f); b.fill(0f)
-                for (k in -w..w) {
-                    val p = px[(sy + k).coerceIn(0, n - 1) * n + sx]
-                    val q = px[sy * n + (sx + k).coerceIn(0, n - 1)]
-                    for (c in 0 until 3) { a[c] += channel(p, c); b[c] += channel(q, c) }
+                val t = min(kotlin.math.sqrt(far / FARTHEST), 1f) * LEVELS
+                val level = min(t.toInt(), LEVELS - 1)
+                val f = t - level
+                val across = if (x < m) left else right
+                val along = if (y < m) top else bottom
+                for (c in 0 until 3) {
+                    val a = across[level][sy * 3 + c] * (1 - f) + across[level + 1][sy * 3 + c] * f
+                    val b = along[level][sx * 3 + c] * (1 - f) + along[level + 1][sx * 3 + c] * f
+                    color[c] = (a * dx + b * dy) / (dx + dy)
                 }
-                val side = dx / (dx + dy)
-                for (c in 0 until 3) a[c] = (a[c] * side + b[c] * (1 - side)) / (2 * w + 1)
                 // A black edge would vanish on the backdrop: it lights up as it goes out.
-                val f = min(far, 1f)
-                val lift = max(0f, 0.42f * f * f * (3 - 2 * f) - a.max())
+                val g = min(far, 1f)
+                val lift = max(0f, 0.42f * g * g * (3 - 2 * g) - color.max())
                 var rgb = 0xff
-                for (c in 0 until 3) rgb = (rgb shl 8) or ((a[c] + mean[c] / top * lift).coerceIn(0f, 1f) * 255).toInt()
+                for (c in 0 until 3) rgb = (rgb shl 8) or ((color[c] + mean[c] / brightest * lift).coerceIn(0f, 1f) * 255).toInt()
                 out[y * total + x] = rgb
             }
             return Bitmap.createBitmap(out, total, total, Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
+
+        /** An edge (r, g, b of each of its pixels), more and more blurred. [at]: depth into the cover, place along the edge. */
+        private fun blurs(at: (Int, Int) -> Int): List<FloatArray> = List(LEVELS + 1) { level ->
+            val n = SPREAD_SIDE
+            val part = level / LEVELS.toFloat()
+            val sigma = n * 0.15f * (part * part * FARTHEST).pow(0.7f)
+            fun weight(d: Int, s: Float) = if (d == 0) 1f else kotlin.math.exp(-d * d / (2 * s * s))
+            // The rows from the edge inwards, blended, then along the edge.
+            val line = FloatArray(n * 3)
+            val deep = if (level == 0) 0 else kotlin.math.ceil(sigma * 1.5f).toInt().coerceIn(1, n - 1)
+            var total = 0f
+            for (depth in 0..deep) {
+                val w = weight(depth, sigma / 2)
+                total += w
+                for (i in 0 until n) { val p = at(depth, i); for (c in 0 until 3) line[i * 3 + c] += channel(p, c) * w }
+            }
+            for (i in line.indices) line[i] /= total
+            if (level == 0) return@List line
+            val reach = kotlin.math.ceil(sigma * 3).toInt()
+            val weights = FloatArray(reach + 1) { weight(it, sigma) }
+            val sum = 2 * weights.sum() - weights[0]
+            FloatArray(n * 3) { k ->
+                val i = k / 3
+                val c = k % 3
+                var v = 0f
+                for (d in -reach..reach) v += line[(i + d).coerceIn(0, n - 1) * 3 + c] * weights[abs(d)]
+                v / sum
+            }
         }
 
         private fun rim(px: IntArray): List<Color> = List(RIM) { i ->

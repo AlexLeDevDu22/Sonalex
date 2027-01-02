@@ -8,6 +8,8 @@ Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/pr
 - **The cover breathes with the song**: its waves are wider, rounder and go further out. When the song
   stops for a moment, the cover is pulled in, smaller than itself and cropped, then springs back out
   with the sound.
+- The cover's edges melt into soft light around it, even on detailed covers with a lot of contrast
+  (they used to look pixelated).
 - **Songs change from inside the visualizer**: the new cover opens in the middle of the old one, with
   the same living outline, until it has covered it. With Sonalex Mix it opens as the two songs blend.
   No more cards coming in from the side.
@@ -25,7 +27,8 @@ iPhone, iPad and Mac only for now.
   may reach. Each permission can be taken back. An extension never gets the password, the Jellyfin
   session or the server's address, and only runs the code that was reviewed.
 - **Ambilight is now an extension** and no longer part of the app: nothing of it loads for those who
-  don't have the lights. Same page, same bulb in the player. After installing it, the Mac has to be
+  don't have the lights. Same page, only in the tab bar when a Mac with lights is found on the
+  network, same bulb in the player. After installing it, the Mac has to be
   paired once more.
 - **Make one**: [`extensions/README.md`](extensions/README.md) describes the format and everything an
   extension can do; `extensions/sonalex-ext.py` starts, checks, tries and packages one.

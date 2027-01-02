@@ -154,7 +154,7 @@ private struct CoverPicture {
         return await Task.detached(priority: .userInitiated) {
             let side = min(cg.width, cg.height)
             let square = cg.cropping(to: CGRect(x: (cg.width - side) / 2, y: (cg.height - side) / 2, width: side, height: side))
-            return CoverPicture(cover: UIImage(cgImage: square ?? cg), spread: ArtworkPalette.spread(cg))
+            return CoverPicture(cover: UIImage(cgImage: square ?? cg), spread: CoverSpread.image(cg).map { UIImage(cgImage: $0) })
         }.value
     }
 }
@@ -213,7 +213,7 @@ private final class CoverMotion {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let square = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
         let cover = context.resolve(Image(uiImage: picture.cover))
-        let spread = picture.spread.map { context.resolve(Image(uiImage: $0)) }
+        let spread = picture.spread.map { context.resolve(Image(uiImage: $0).interpolation(.high)) }
         // At rest the veils are exactly under the cover: only its own ring.
         let rings = pulse.resting ? [0] : [2, 1, 0]
         for r in rings {

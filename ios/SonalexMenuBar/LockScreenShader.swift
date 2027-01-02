@@ -32,7 +32,8 @@ import Foundation
 //   line under the field (center, half size) · 72…119 spectrum, eased and blended with its neighbours
 //   (48 bars, bass to treble)
 // Buffer 1: how far each of the 3 rings around the cover goes out, in 120 directions (`CoverPulse`).
-// Texture 0: the blurred cover. Texture 1: the cover, small and sharp (its edges). Textures 2 and 3:
+// Texture 0: the blurred cover. Texture 1: the cover with its edges stretched
+// outwards (`CoverSpread`). Textures 2 and 3:
 // the same for the song before, while its cover is still there.
 
 enum LockStageUniform {
@@ -129,23 +130,9 @@ float pushAt(constant float *pushes, float angle, int r) {
     return mix(pushes[r * 120 + i], pushes[r * 120 + (i + 1) % 120], fract(p));
 }
 
-/// The cover's edge pixels stretched outwards. `at`: the place, in parts of the cover.
-float3 stretchedAt(texture2d<float> sharp, sampler smp, float2 at, float3 avg) {
-    float2 on = clamp(at, float2(0.012), float2(0.988));
-    float2 off = abs(at - on);
-    float far = length(off) * 2.0;
-    // The further out, the softer along the edge: no streaks.
-    float3 alongX = float3(0.0);
-    float3 alongY = float3(0.0);
-    for (int k = -3; k <= 3; k++) {
-        float shift = float(k) / 3.0 * far * 0.175;
-        alongX += sharp.sample(smp, clamp(on + float2(shift, 0.0), float2(0.012), float2(0.988))).rgb / 7.0;
-        alongY += sharp.sample(smp, clamp(on + float2(0.0, shift), float2(0.012), float2(0.988))).rgb / 7.0;
-    }
-    float3 edge = mix(alongX, alongY, off.x / max(off.x + off.y, 0.0001));
-    // A black edge would vanish on the backdrop: it lights up as it goes out.
-    float lit = 0.42 * smoothstep(0.0, 1.0, far) - max(edge.r, max(edge.g, edge.b));
-    return edge + avg / max(max(avg.r, max(avg.g, avg.b)), 0.02) * max(lit, 0.0);
+/// The cover with its edges stretched outwards (`CoverSpread`). `at`: the place, in parts of the cover.
+float3 stretchedAt(texture2d<float> sharp, sampler smp, float2 at) {
+    return sharp.sample(smp, clamp(0.25 + at * 0.5, float2(0.002), float2(0.998))).rgb;
 }
 
 float sdRoundRect(float2 p, float2 halfSize, float r) {
@@ -238,7 +225,7 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
     float up = (res.y - frag.y) / res.y;
     float nearLogin = exp(-pow((frag.x - avatar.x) / (190.0 * ps), 2.0));
     float2 under2 = float2(0.03 + px * 0.94, 0.97);
-    float3 edgeColor = mix(pastSharp.sample(smp, under2).rgb, sharp.sample(smp, under2).rgb, u[45]);
+    float3 edgeColor = mix(stretchedAt(pastSharp, smp, under2), stretchedAt(sharp, smp, under2), u[45]);
     float3 rim = mix(colorAt(u, 0), edgeColor, hasCover);
     rim = rim * max(1.0, 0.72 / max(max(rim.r, max(rim.g, rim.b)), 0.05));
     rim += max(0.45 - max(rim.r, max(rim.g, rim.b)), 0.0);
@@ -278,7 +265,7 @@ fragment float4 stage_fragment(VOut in [[stage_in]],
         for (int c = u[45] < 1.0 ? 0 : 1; c < 2; c++) {
             float scale = c == 0 ? u[48] : u[46];
             float waves = c == 0 ? u[49] : u[47];
-            float3 edge = c == 0 ? stretchedAt(pastSharp, smp, at, avg) : stretchedAt(sharp, smp, at, avg);
+            float3 edge = c == 0 ? stretchedAt(pastSharp, smp, at) : stretchedAt(sharp, smp, at);
             for (int r = 2; r >= 0; r--) {
                 float n = u[50 + r];
                 float corner = pow(pow(abs(dir.x), n) + pow(abs(dir.y), n), 1.0 / n);

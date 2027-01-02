@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Metal
 
@@ -63,6 +64,25 @@ check(opening.done, "done after a second")
 opening.start()
 for _ in 0..<600 { opening.step(1.0 / 60, mix: 0.5) }
 check(abs(opening.progress - 0.5) < 0.01, "Mix: it follows the blend")
+
+// A cover of thin black and white stripes, the worst case: soft light around it, no streaks.
+do {
+    let n = 512
+    var bytes = [UInt8](repeating: 255, count: n * n * 4)
+    for y in 0..<n { for x in 0..<n { for c in 0..<3 { bytes[(y * n + x) * 4 + c] = (x / 16 + y / 16) % 2 == 0 ? 0 : 255 } } }
+    let context = CGContext(data: &bytes, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    let started = Date()
+    let spread = context?.makeImage().flatMap(CoverSpread.image)
+    print("        \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+    let px = spread.flatMap { CoverSpread.pixels($0, side: 256) } ?? []
+    func contrast(_ row: Int) -> Float { (70..<186).map { abs(px[row * 256 + $0].x - px[row * 256 + $0 + 4].x) }.max() ?? 1 }
+    check(px.count == 256 * 256, "the cover is stretched, twice as large")
+    if px.count == 256 * 256 {
+        check(contrast(128) > 0.5, "the cover itself stays sharp (\(contrast(128)))")
+        check(contrast(44) < 0.08, "its stripes have melted a little further out (\(contrast(44)))")
+    }
+}
 
 if let device = MTLCreateSystemDefaultDevice() {
     do {

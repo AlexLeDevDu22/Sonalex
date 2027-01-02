@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Compile
-        run: ios/scripts/ci-log.sh swiftc -o "$RUNNER_TEMP/cover" ios/Tests/cover/main.swift ios/Shared/CoverPulse.swift ios/SonalexMenuBar/LockScreenShader.swift
+        run: ios/scripts/ci-log.sh swiftc -o "$RUNNER_TEMP/cover" ios/Tests/cover/main.swift ios/Shared/CoverPulse.swift ios/Shared/CoverSpread.swift ios/SonalexMenuBar/LockScreenShader.swift
       - name: Test
         run: ios/scripts/ci-log.sh "$RUNNER_TEMP/cover"
 

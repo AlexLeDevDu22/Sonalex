@@ -48,8 +48,9 @@ function publish() {
   for (const key of Object.keys(values)) if (changed(key, values[key])) patch[key] = values[key];
   if (Object.keys(patch).length) state.set(patch);
 
-  // The page is there when the Mac is (or to set it up), the button once paired.
-  const page = { visible: reachable || !base };
+  // The page is only there when a Mac with lights is (before that, it's reached from the extension's
+  // own screen), the button once paired.
+  const page = { visible: reachable };
   if (changed('page', page)) ui.setPage('lights', page);
   const button = { visible: reachable && isPaired(), active: musicActive() };
   if (changed('button', button)) ui.setButton('music', button);

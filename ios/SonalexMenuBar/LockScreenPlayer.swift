@@ -613,6 +613,8 @@ final class VisualizerEngine {
 struct ArtworkSet: @unchecked Sendable {
     let cover: NSImage
     let coverImage: CGImage
+    /// The cover with its edges stretched outwards, for the GPU.
+    let spread: CGImage?
     /// Small, blurred and saturated: the backdrop when Metal isn't available.
     let backdrop: CGImage?
 
@@ -623,6 +625,7 @@ struct ArtworkSet: @unchecked Sendable {
               let cover = Self.draw(source, side: 800) else { return nil }
         self.cover = image
         coverImage = cover
+        spread = CoverSpread.image(cover)
         if let small = Self.draw(source, side: 256) {
             let ci = CIImage(cgImage: small)
             let soft = ci.clampedToExtent()
@@ -767,15 +770,15 @@ final class StageRenderer {
     private var pastSharp: MTLTexture?
     private var artKey: CGImage?
 
-    /// The blurred cover the background is made of, and the cover itself for its edges (a 1×1 grey
+    /// The blurred cover the background is made of, and the cover with its edges stretched (a 1×1 grey
     /// without one: the palette is used).
-    func setArtwork(_ image: CGImage?, cover: CGImage?) {
+    func setArtwork(_ image: CGImage?, spread: CGImage?) {
         guard image !== artKey || art == nil else { return }
         artKey = image
         past = art
         pastSharp = sharp
         art = texture(image, side: 128)
-        sharp = texture(cover, side: 64)
+        sharp = texture(spread, side: CoverSpread.side * 2)
     }
 
     private func texture(_ image: CGImage?, side wanted: Int) -> MTLTexture? {
@@ -807,7 +810,7 @@ final class StageRenderer {
         encoder.setRenderPipelineState(pipeline)
         uniforms.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
         pushes.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
-        if art == nil { setArtwork(nil, cover: nil) }
+        if art == nil { setArtwork(nil, spread: nil) }
         encoder.setFragmentTexture(art, index: 0)
         encoder.setFragmentTexture(sharp, index: 1)
         encoder.setFragmentTexture(past ?? art, index: 2)
@@ -1160,7 +1163,7 @@ final class LockStageView: NSView {
             fallback.add(fade, forKey: "fade")
             coverImage.contents = art?.coverImage
             fallback.contents = art?.backdrop
-            renderer?.setArtwork(art?.backdrop, cover: art?.coverImage)
+            renderer?.setArtwork(art?.backdrop, spread: art?.spread)
         }
         CATransaction.commit()
 

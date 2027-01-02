@@ -129,80 +129,11 @@ struct ArtworkPalette: Equatable {
         }
         let count = Double(n * n)
         let avg = Color(red: sum.r / count * 0.8, green: sum.g / count * 0.8, blue: sum.b / count * 0.8)
-        guard let square = squarePixels(cg) else { return ArtworkPalette(colors: colors, average: avg) }
+        guard let square = CoverSpread.pixels(cg, side: side) else { return ArtworkPalette(colors: colors, average: avg) }
         return ArtworkPalette(colors: colors, average: avg, rim: bottomEdge(square))
     }
 
     nonisolated private static let side = 64
-
-    /// The cover as `side` × `side` colors, top row first, cropped like on screen.
-    nonisolated private static func squarePixels(_ cg: CGImage) -> [SIMD3<Float>]? {
-        let n = side
-        var bytes = [UInt8](repeating: 0, count: n * n * 4)
-        let ok = bytes.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.interpolationQuality = .high
-            let scale = CGFloat(n) / CGFloat(max(min(cg.width, cg.height), 1))
-            let w = CGFloat(cg.width) * scale
-            let h = CGFloat(cg.height) * scale
-            ctx.draw(cg, in: CGRect(x: (CGFloat(n) - w) / 2, y: (CGFloat(n) - h) / 2, width: w, height: h))
-            return true
-        }
-        guard ok else { return nil }
-        return (0..<(n * n)).map { i in
-            SIMD3<Float>(Float(bytes[i * 4]), Float(bytes[i * 4 + 1]), Float(bytes[i * 4 + 2])) / 255
-        }
-    }
-
-    /// The cover at the center (half the width), its edge pixels stretched outwards all around.
-    nonisolated static func spread(_ cg: CGImage) -> UIImage? { squarePixels(cg).flatMap(stretched) }
-
-    /// The cover with its edge pixels stretched outwards by half its size on every side.
-    nonisolated private static func stretched(_ px: [SIMD3<Float>]) -> UIImage? {
-        let n = side
-        let m = n / 2
-        let total = n + 2 * m
-        let mean: SIMD3<Float> = px.reduce(SIMD3<Float>(repeating: 0), +) / Float(px.count)
-        let glow: SIMD3<Float> = mean / max(mean.max(), 0.02)
-        var out = [UInt8](repeating: 255, count: total * total * 4)
-        for y in 0..<total {
-            for x in 0..<total {
-                let sx = min(max(x - m, 0), n - 1)
-                let sy = min(max(y - m, 0), n - 1)
-                let dx = Float(abs(x - m - sx))
-                let dy = Float(abs(y - m - sy))
-                var color = px[sy * n + sx]
-                if dx + dy > 0 {
-                    // The further out, the softer along the edge: no streaks.
-                    let far: Float = (dx * dx + dy * dy).squareRoot() / Float(m)
-                    let w = Int(far * Float(m) * 0.35)
-                    var a = SIMD3<Float>(repeating: 0)
-                    var b = SIMD3<Float>(repeating: 0)
-                    for k in -w...w {
-                        a += px[min(max(sy + k, 0), n - 1) * n + sx]
-                        b += px[sy * n + min(max(sx + k, 0), n - 1)]
-                    }
-                    let part: Float = dx / (dx + dy)
-                    color = (a * part + b * (1 - part)) / Float(2 * w + 1)
-                    // A black edge would vanish on the backdrop: it lights up as it goes out.
-                    let f: Float = min(far, 1)
-                    let ease: Float = f * f * (3 - 2 * f)
-                    color += glow * max(0, 0.42 * ease - color.max())
-                }
-                let i = (y * total + x) * 4
-                for c in 0..<3 { out[i + c] = UInt8(min(max(color[c], 0), 1) * 255) }
-            }
-        }
-        guard let provider = CGDataProvider(data: Data(out) as CFData),
-              let image = CGImage(width: total, height: total, bitsPerComponent: 8, bitsPerPixel: 32,
-                                  bytesPerRow: total * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: true,
-                                  intent: .defaultIntent) else { return nil }
-        return UIImage(cgImage: image)
-    }
 
     nonisolated private static func bottomEdge(_ px: [SIMD3<Float>]) -> [SIMD3<Double>] {
         let n = side

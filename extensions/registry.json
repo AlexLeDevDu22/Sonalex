@@ -4,7 +4,7 @@
     {
       "id": "alexledevdu22.ambilight",
       "name": "Ambilight",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "api": 1,
       "description": "The LED strip and the mouse of your Mac follow the music, in the colors of the cover. Needs the Ambilight server running on the Mac.",
       "author": {
@@ -24,9 +24,9 @@
         "ios",
         "mac"
       ],
-      "url": "dist/alexledevdu22.ambilight-1.0.1.sonalexext",
-      "sha256": "071fef5c4f55603f9cc9ce8909f0c3c661a75dbe31d30705e86bc23bd434fb8c",
-      "size": 43725,
+      "url": "dist/alexledevdu22.ambilight-1.0.2.sonalexext",
+      "sha256": "0009d0c0d6070aa82f9b864128b1eb0359b66ca45021f0463fabd350f4e051d2",
+      "size": 43779,
       "source": "alexledevdu22.ambilight"
     }
   ],
