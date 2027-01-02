@@ -11,6 +11,7 @@ The filing itself runs for the user in a process of their own (user_jobs.py save
 """
 
 import threading
+import time
 
 from .library import LIBRARY, jf_request, on_server
 from .streamer import STREAMER
@@ -47,6 +48,18 @@ def save(key: str, favorite: bool, playlist_id: str | None, user_headers: dict, 
             jf_request("POST", f"/Playlists/{playlist_id}/Items", headers=user_headers,
                        params={"ids": item_id, "userId": user_id})
 
-    r = jf_request("GET", f"/Items/{item_id}", headers=user_headers, params={"userId": user_id})
-    r.raise_for_status()
-    return r.json()
+    return _complete_item(item_id, user_headers, user_id)
+
+
+def _complete_item(item_id: str, user_headers: dict, user_id: str, timeout: float = 12) -> dict:
+    """The song as Jellyfin knows it, once it has read its artists and cover: it lists a new file
+    before that, and the apps would show a song without artist nor cover until the next launch."""
+    until = time.time() + timeout
+    while True:
+        r = jf_request("GET", f"/Items/{item_id}", headers=user_headers, params={"userId": user_id})
+        r.raise_for_status()
+        item = r.json()
+        cover = item.get("AlbumPrimaryImageTag") or (item.get("ImageTags") or {}).get("Primary")
+        if (item.get("ArtistItems") and cover) or time.time() > until:
+            return item
+        time.sleep(0.5)

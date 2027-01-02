@@ -85,8 +85,6 @@ extension ArtworkView {
 struct ArtworkPalette: Equatable {
     var colors: [Color]
     var average: Color
-    /// The cover at the center (half the width), its edge pixels stretched outwards all around.
-    var spread: UIImage? = nil
     /// The cover's bottom edge (rgb), left to right, bright enough to glow.
     var rim: [SIMD3<Double>] = Array(repeating: SIMD3(0.6, 0.6, 0.6), count: ArtworkPalette.rimCount)
 
@@ -132,7 +130,7 @@ struct ArtworkPalette: Equatable {
         let count = Double(n * n)
         let avg = Color(red: sum.r / count * 0.8, green: sum.g / count * 0.8, blue: sum.b / count * 0.8)
         guard let square = squarePixels(cg) else { return ArtworkPalette(colors: colors, average: avg) }
-        return ArtworkPalette(colors: colors, average: avg, spread: stretched(square), rim: bottomEdge(square))
+        return ArtworkPalette(colors: colors, average: avg, rim: bottomEdge(square))
     }
 
     nonisolated private static let side = 64
@@ -157,6 +155,9 @@ struct ArtworkPalette: Equatable {
             SIMD3<Float>(Float(bytes[i * 4]), Float(bytes[i * 4 + 1]), Float(bytes[i * 4 + 2])) / 255
         }
     }
+
+    /// The cover at the center (half the width), its edge pixels stretched outwards all around.
+    nonisolated static func spread(_ cg: CGImage) -> UIImage? { squarePixels(cg).flatMap(stretched) }
 
     /// The cover with its edge pixels stretched outwards by half its size on every side.
     nonisolated private static func stretched(_ px: [SIMD3<Float>]) -> UIImage? {

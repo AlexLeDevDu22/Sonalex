@@ -50,7 +50,8 @@ The `sonalex://` scheme is declared in `project.yml` and in `Sonalex/Info.plist`
 
 GitHub compiles the app for iPhone and Mac at each change
 ([`ios.yml`](../.github/workflows/ios.yml)) and tests the extensions, without the app
-(`Tests/extensions`) and in the iPhone simulator (`Tests/app`). On a Mac:
+(`Tests/extensions`) and in the iPhone simulator (`Tests/app`), and the living cover's outline
+(`Tests/cover`). On a Mac:
 
 ```sh
 node ios/Tests/app/mock-mac.js 18787 &   # a stand-in for the Ambilight server

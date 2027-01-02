@@ -101,6 +101,20 @@ extension Item {
         return nil
     }
 
+    /// Just saved from an online song: Jellyfin may not have read its artists or cover yet. What's
+    /// missing stays as it was online.
+    func completed(from online: Item) -> Item {
+        var item = self
+        if (item.name ?? "").isEmpty { item.name = online.name }
+        if item.artistItems?.isEmpty != false { item.artistItems = online.artistItems }
+        if item.albumArtists?.isEmpty != false { item.albumArtists = online.albumArtists }
+        if (item.albumArtist ?? "").isEmpty { item.albumArtist = online.albumArtist }
+        if (item.album ?? "").isEmpty { item.album = online.album }
+        if (item.runTimeTicks ?? 0) == 0 { item.runTimeTicks = online.runTimeTicks }
+        if item.albumPrimaryImageTag == nil, item.imageTags?["Primary"] == nil { item.externalArt = online.externalArt }
+        return item
+    }
+
     var firstArtist: NameId? { artistItems?.first ?? albumArtists?.first }
     var firstAlbumArtist: NameId? { albumArtists?.first ?? artistItems?.first }
 

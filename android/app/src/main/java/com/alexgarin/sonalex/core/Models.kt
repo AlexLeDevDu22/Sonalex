@@ -71,6 +71,20 @@ data class Item(
 ) {
     val title: String get() = name ?: ""
 
+    /**
+     * Just saved from an online song: Jellyfin may not have read its artists or cover yet. What's
+     * missing stays as it was online.
+     */
+    fun completedFrom(online: Item): Item = copy(
+        name = name?.ifEmpty { null } ?: online.name,
+        artistItems = artistItems?.ifEmpty { null } ?: online.artistItems,
+        albumArtists = albumArtists?.ifEmpty { null } ?: online.albumArtists,
+        albumArtist = albumArtist?.ifEmpty { null } ?: online.albumArtist,
+        album = album?.ifEmpty { null } ?: online.album,
+        runTimeTicks = runTimeTicks?.takeIf { it > 0 } ?: online.runTimeTicks,
+        externalArt = if (albumPrimaryImageTag == null && imageTags?.get("Primary") == null) online.externalArt else externalArt,
+    )
+
     /** Streamed from the online catalog rather than played from Jellyfin. */
     val isExternal: Boolean get() = externalKey != null
 

@@ -762,6 +762,9 @@ final class StageRenderer {
 
     private var art: MTLTexture?
     private var sharp: MTLTexture?
+    /// The song before's, while its cover is still there.
+    private var past: MTLTexture?
+    private var pastSharp: MTLTexture?
     private var artKey: CGImage?
 
     /// The blurred cover the background is made of, and the cover itself for its edges (a 1×1 grey
@@ -769,6 +772,8 @@ final class StageRenderer {
     func setArtwork(_ image: CGImage?, cover: CGImage?) {
         guard image !== artKey || art == nil else { return }
         artKey = image
+        past = art
+        pastSharp = sharp
         art = texture(image, side: 128)
         sharp = texture(cover, side: 64)
     }
@@ -792,7 +797,7 @@ final class StageRenderer {
         return texture
     }
 
-    func draw(uniforms: [Float]) {
+    func draw(uniforms: [Float], pushes: [Float]) {
         guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
@@ -801,9 +806,12 @@ final class StageRenderer {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         uniforms.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+        pushes.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
         if art == nil { setArtwork(nil, cover: nil) }
         encoder.setFragmentTexture(art, index: 0)
         encoder.setFragmentTexture(sharp, index: 1)
+        encoder.setFragmentTexture(past ?? art, index: 2)
+        encoder.setFragmentTexture(pastSharp ?? sharp, index: 3)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         buffer.present(drawable)
@@ -890,6 +898,10 @@ final class LockStageView: NSView {
     private let coverGradient = CAGradientLayer()
     private let coverNote = CALayer()
     private let coverImage = CALayer()
+    private let coverMask = CAShapeLayer()
+    /// The song before's cover, under the one opening in it.
+    private let oldCover = CALayer()
+    private let oldMask = CAShapeLayer()
 
     private let titleLayer = CATextLayer()
     private let artistLayer = CATextLayer()
@@ -916,8 +928,10 @@ final class LockStageView: NSView {
     private var songId = ""
     private var noteSide: CGFloat = 0
     private var restScale: CGFloat = 0.92
-    private var burst: Double = 0
-    private var burstSpeed: Double = 0
+    /// The cover's outline (the same as in the app).
+    private let pulse = CoverPulse(bands: VisualizerEngine.barCount)
+    private var coverOpening = CoverOpening()
+    private var shownSong = ""
     private var drive: Double = 0.4
     private var lastTimes = ""
     private var lastClock = ""
@@ -1077,6 +1091,11 @@ final class LockStageView: NSView {
         coverNote.contentsGravity = .resizeAspect
         coverImage.contentsGravity = .resizeAspectFill
         [coverGradient, coverNote, coverImage].forEach(coverClip.addSublayer)
+        oldCover.contentsGravity = .resizeAspectFill
+        oldCover.masksToBounds = true
+        oldCover.isHidden = true
+        oldCover.mask = oldMask
+        coverFrame.addSublayer(oldCover)
         coverFrame.addSublayer(coverClip)
         root.addSublayer(coverFrame)
 
@@ -1124,13 +1143,21 @@ final class LockStageView: NSView {
         coverGradient.colors = model.palette.prefix(3).map(\.cgColor)
         let art = model.artwork
         if art?.coverImage !== shownArtwork {
-            shownArtwork = art?.coverImage
-            for l in [coverImage, fallback] {
-                let fade = CATransition()
-                fade.duration = 0.9
-                fade.type = .fade
-                l.add(fade, forKey: "fade")
+            // Another song: its cover opens in the middle of the old one. The same song with another
+            // picture (an online song just saved): nothing to show.
+            let song = model.title + "\n" + model.artist
+            if shownArtwork != nil, art != nil, song != shownSong {
+                if coverOpening.done || coverOpening.eased > 0.5 { oldCover.contents = shownArtwork }
+                coverOpening.start()
+            } else {
+                coverOpening.finish()
             }
+            shownSong = song
+            shownArtwork = art?.coverImage
+            let fade = CATransition()
+            fade.duration = 0.9
+            fade.type = .fade
+            fallback.add(fade, forKey: "fade")
             coverImage.contents = art?.coverImage
             fallback.contents = art?.backdrop
             renderer?.setArtwork(art?.backdrop, cover: art?.coverImage)
@@ -1173,6 +1200,9 @@ final class LockStageView: NSView {
             coverNote.contents = tinted(symbol("music.note", size: note, weight: .medium), .white.withAlphaComponent(0.8))
         }
         coverImage.frame = coverClip.bounds
+        oldCover.frame = coverFrame.bounds
+        coverMask.frame = coverFrame.bounds
+        oldMask.frame = coverFrame.bounds
 
         // Title, artist, "Playing on …": under the cover, left with lyrics, centered without. The
         // star sits at the end of the title row (in the controls' window).
@@ -1648,6 +1678,7 @@ final class LockStageView: NSView {
             coverClip.borderWidth = paused
         }
         coverFrame.transform = CATransform3DMakeScale(coverScale, coverScale, 1)
+        shapeCover(t, engine)
 
         // Lyrics.
         if !rows.isEmpty {
@@ -1692,6 +1723,34 @@ final class LockStageView: NSView {
         render(t: t, engine: engine, coverScale: coverScale)
     }
 
+    /// The cover cropped by its living outline; what goes past the picture is the shader's part.
+    private func shapeCover(_ t: TimeInterval, _ engine: VisualizerEngine) {
+        let dt = pulse.step(t, heard: engine.spectrum, playing: model.isPlaying)
+        coverOpening.step(dt, mix: nil)
+        oldCover.isHidden = coverOpening.done
+        if pulse.resting, coverOpening.done {
+            if coverClip.mask != nil { coverClip.mask = nil }
+            return
+        }
+        if coverClip.mask == nil { coverClip.mask = coverMask }
+        let side = Double(coverFrame.bounds.width)
+        let center = CGPoint(x: side / 2, y: side / 2)
+        let room = coverRoom(side)
+        coverMask.path = pulse.outline(0, center: center, side: side, room: room, scale: coverOpening.scale,
+                                       waves: coverOpening.waves, flipped: true)
+        if !coverOpening.done {
+            oldMask.path = pulse.outline(0, center: center, side: side, room: room, scale: coverOpening.oldScale,
+                                         waves: coverOpening.oldWaves, flipped: true)
+        }
+    }
+
+    /// Less towards the title and the lyrics. Same numbers as in the shader.
+    private func coverRoom(_ side: Double) -> CoverPulse.Room {
+        var room = CoverPulse.Room(left: 0.48, right: 0.48, up: 0.34, down: 30 / max(side, 1))
+        if geo.split { room.right = min(0.48, Double(geo.lyricsRect.minX - geo.coverRect.maxX) * 0.85 / max(side, 1)) }
+        return room
+    }
+
     private func render(t: TimeInterval, engine: VisualizerEngine, coverScale: CGFloat) {
         guard let renderer else {
             fallbackDim.opacity = Float(1 - engine.beat * 0.1 * drive)
@@ -1719,14 +1778,19 @@ final class LockStageView: NSView {
             }
             let v = Float(min(1, 1.2 * pow(max(sum / weights, 0), 1.4)))
             let old = uniforms[U.spectrum + i]
-            uniforms[U.spectrum + i] = old + (v - old) * (v > old ? 0.50 : 0.13)
+            uniforms[U.spectrum + i] = old + (v - old) * (v > old ? 0.32 : 0.09)
         }
         uniforms[U.beat] = Float(engine.beat)
-        // The beat thrown into a loose spring: it overshoots, falls back, settles.
-        let pull: Double = (engine.beat - burst) * 700 - burstSpeed * 22
-        burstSpeed += pull / 60
-        burst += burstSpeed / 60
-        uniforms[U.burst] = Float(burst)
+        uniforms[U.burst] = Float(pulse.burst)
+        uniforms[U.open] = Float(pulse.open)
+        uniforms[U.arrived] = Float(coverOpening.eased)
+        uniforms[U.opening] = Float(coverOpening.scale)
+        uniforms[U.opening + 1] = Float(coverOpening.waves)
+        uniforms[U.before] = Float(coverOpening.oldScale)
+        uniforms[U.before + 1] = Float(coverOpening.oldWaves)
+        for r in 0..<CoverPulse.rings { uniforms[U.squareness + r] = Float(pulse.squareness[r]) }
+        // Ten turns of the 1.3 × phase it's used in: no jump.
+        uniforms[U.pulsePhase] = Float(pulse.phase.truncatingRemainder(dividingBy: 20 * Double.pi))
         uniforms[U.playing] = Float(min(max((restScale - 0.92) / 0.08, 0), 1))
         uniforms[U.mouse] = Float(mouse.x * ps)
         uniforms[U.mouse + 1] = Float(mouse.y * ps)
@@ -1763,11 +1827,7 @@ final class LockStageView: NSView {
             uniforms[U.palette + i * 4 + 2] = Float(b)
             uniforms[U.palette + i * 4 + 3] = 1
         }
-        for i in 0..<4 {
-            uniforms[U.rippleAges + i] = -1
-            uniforms[U.rippleStrengths + i] = 0
-        }
-        renderer.draw(uniforms: uniforms)
+        renderer.draw(uniforms: uniforms, pushes: pulse.pushes.flatMap { $0.map(Float.init) })
     }
 }
 

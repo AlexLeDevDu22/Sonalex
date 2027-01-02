@@ -226,8 +226,6 @@ private fun NowPlayingScreen() {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(dragToDismiss), contentAlignment = Alignment.Center) {
                     // Smaller than the space: the cover bursts out of its frame with the sound.
                     val side = minOf(maxWidth - 60.dp, maxHeight * 0.74f)
-                    val rest by animateFloatAsState(if (player.isPlaying) 1f else 0.78f, spring(dampingRatio = 0.62f, stiffness = 180f), label = "aura")
-                    SoundAura(palette, player.isPlaying, Modifier.size(side).graphicsLayer { scaleX = rest; scaleY = rest; alpha = ((rest - 0.78f) / 0.22f).coerceIn(0f, 1f) })
                     BigArtwork(track, side)
                 }
                 TitleRow(track)
@@ -287,7 +285,7 @@ private fun BigArtwork(track: Item?, side: Dp) {
         Modifier
             .size(side)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .shadow(elevation, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
+            .shadow(elevation, RoundedCornerShape(12.dp), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(onDragEnd = {
                     if (dragX < -60.dp.toPx()) player.next() else if (dragX > 60.dp.toPx()) player.previous()
@@ -296,9 +294,8 @@ private fun BigArtwork(track: Item?, side: Dp) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(track, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "cover") { t ->
-            ItemArtwork(t, 360f, Modifier.fillMaxSize(), cornerRadius = 12.dp, border = false)
-        }
+        // Its outline follows the sound, and songs change from inside it.
+        LivingCover(track, player.currentEntry?.id, player.mixOutgoing, player.mixProgress, player.isPlaying, Modifier.fillMaxSize())
         AnimatedVisibility(player.isBuffering, enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
                 Spinner(size = 34.dp, color = Color.White)

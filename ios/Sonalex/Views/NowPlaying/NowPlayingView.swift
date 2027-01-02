@@ -101,7 +101,7 @@ struct NowPlayingView: View {
         HStack(spacing: 56) {
             VStack(spacing: 0) {
                 Spacer(minLength: 16)
-                burstingArtwork(track, side: min(380, geo.size.height * 0.42), below: 0.11)
+                burstingArtwork(track, side: min(380, geo.size.height * 0.42), below: 0.13)
                 titleRow(track)
                     .padding(.top, 44)
                     .padding(.bottom, 18)
@@ -129,23 +129,24 @@ struct NowPlayingView: View {
 
     private func bigArtwork(_ track: Item?, geo: GeometryProxy) -> some View {
         // Smaller than the screen's width: the cover bursts out of its frame with the sound.
-        burstingArtwork(track, side: min(geo.size.width - 116, geo.size.height * 0.36), below: 0.21)
+        burstingArtwork(track, side: min(geo.size.width - 116, geo.size.height * 0.36), below: 0.24)
     }
 
+    /// The cover, whose outline follows the sound. Songs change from inside it (`LivingCover`).
     private func burstingArtwork(_ track: Item?, side: CGFloat, below: Double) -> some View {
-        // Not while Mix swaps two covers: there's no single edge to stretch.
-        let out = player.isPlaying && player.mixProgress == nil
-        return bigArtwork(track, side: side)
+        LivingCover(track: track, entry: player.currentEntry?.id, outgoing: player.mixOutgoing,
+                    progress: player.mixProgress, playing: player.isPlaying, below: below)
             .background {
-                SoundAura(palette: palette, playing: player.isPlaying, side: side, below: below)
-                    .scaleEffect(player.isPlaying ? 1 : 0.78)
-                    .opacity(out ? 1 : 0)
-                    .animation(.spring(response: 0.55, dampingFraction: 0.62), value: out)
+                // No shadow while playing: it would cut the cover from its own edges.
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.black.opacity(0.5))
+                    .padding(3)
+                    .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+                    .opacity(player.isPlaying || track == nil ? 0 : 1)
             }
-    }
-
-    private func bigArtwork(_ track: Item?, side: CGFloat) -> some View {
-        MixArtworkSwap(incoming: track, outgoing: player.mixOutgoing, progress: player.mixProgress, side: side)
+            .overlay(alignment: .bottom) {
+                MixCaption(incoming: track, outgoing: player.mixOutgoing, progress: player.mixProgress, side: side)
+            }
             .overlay {
                 // Online song still being fetched by the Pi.
                 if player.isBuffering {
@@ -161,8 +162,6 @@ struct NowPlayingView: View {
             .matchedGeometryEffect(id: "art", in: artNamespace)
             .frame(width: side, height: side)
             .scaleEffect(player.isPlaying ? 1 : 0.78)
-            // No shadow while playing: it would cut the cover from its own edges.
-            .shadow(color: .black.opacity(player.isPlaying ? 0 : 0.2), radius: 14, y: 8)
             .animation(.spring(response: 0.55, dampingFraction: 0.62), value: player.isPlaying)
             .gesture(
                 DragGesture(minimumDistance: 30).onEnded { v in
@@ -582,9 +581,8 @@ struct MarqueeText: View {
 }
 
 
-/// Mix: while both songs are heard, the covers swap like two cards — the old one slides away to
-/// the left, turning and fading, the new one comes in from the right — following the blend.
-struct MixArtworkSwap: View {
+/// Mix: the names of the two songs while both are heard, and how far between them.
+struct MixCaption: View {
     let incoming: Item?
     let outgoing: Item?
     let progress: Double?
@@ -592,31 +590,8 @@ struct MixArtworkSwap: View {
 
     var body: some View {
         let mixing = progress != nil && outgoing != nil
-        let p = mixing ? min(max(progress ?? 1, 0), 1) : 1
-        // Ease the motion: slow start and end, like a crossfader.
-        let e = p * p * (3 - 2 * p)
+        let p = min(max(progress ?? 1, 0), 1)
         ZStack {
-            if mixing, let outgoing {
-                ArtworkView(item: outgoing, points: 360, cornerRadius: 12, border: false)
-                    .frame(width: side, height: side)
-                    .scaleEffect(1 - 0.24 * e)
-                    .rotation3DEffect(.degrees(24 * e), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                    .offset(x: -side * 0.46 * e)
-                    .opacity(1 - 0.95 * e)
-                    .shadow(color: .black.opacity(0.3), radius: 16, y: 8)
-                    .zIndex(1 - e)
-            }
-            ArtworkView(item: incoming, points: 360, cornerRadius: 12, border: false)
-                .frame(width: side, height: side)
-                .scaleEffect(mixing ? 0.76 + 0.24 * e : 1)
-                .rotation3DEffect(.degrees(mixing ? -24 * (1 - e) : 0), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                .offset(x: mixing ? side * 0.46 * (1 - e) : 0)
-                .opacity(mixing ? 0.25 + 0.75 * e : 1)
-                .zIndex(e)
-        }
-        .frame(width: side, height: side)
-        .animation(.linear(duration: 0.15), value: progress)
-        .overlay(alignment: .bottom) {
             if mixing, let outgoing {
                 VStack(spacing: 6) {
                     HStack(spacing: 6) {

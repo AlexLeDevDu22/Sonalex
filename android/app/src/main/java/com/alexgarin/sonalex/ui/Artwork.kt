@@ -121,8 +121,6 @@ fun ItemArtwork(item: Item?, points: Float, modifier: Modifier = Modifier, corne
 data class ArtworkPalette(
     val colors: List<Color>,
     val average: Color,
-    /** The cover at the center (half the width), its edge pixels stretched outwards all around. */
-    val spread: ImageBitmap? = null,
     /** The cover's bottom edge, left to right, bright enough to glow. */
     val rim: List<Color> = List(RIM) { Color(0.6f, 0.6f, 0.6f) },
 ) {
@@ -158,7 +156,7 @@ data class ArtworkPalette(
             }
             val avg = Color((sr / 9 * 0.8).toFloat(), (sg / 9 * 0.8).toFloat(), (sb / 9 * 0.8).toFloat())
             val square = pixels(source)
-            return ArtworkPalette(colors, avg, spread(square), rim(square))
+            return ArtworkPalette(colors, avg, rim(square))
         }
 
         private const val SIDE = 64
@@ -169,6 +167,9 @@ data class ArtworkPalette(
             val crop = Bitmap.createBitmap(source, (source.width - s) / 2, (source.height - s) / 2, s, s)
             return IntArray(SIDE * SIDE).also { Bitmap.createScaledBitmap(crop, SIDE, SIDE, true).getPixels(it, 0, SIDE, 0, 0, SIDE, SIDE) }
         }
+
+        /** The cover at the center (half the width), its edge pixels stretched outwards all around. */
+        fun spread(source: Bitmap): ImageBitmap = spread(pixels(source))
 
         /** Same as iOS's `ArtworkPalette.stretched`. */
         private fun spread(px: IntArray): ImageBitmap {

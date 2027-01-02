@@ -3,7 +3,18 @@
 Store release notes live in [`docs/app-store/releases/`](docs/app-store/releases/).
 Versions follow `MARKETING_VERSION` (build `CURRENT_PROJECT_VERSION`) in `ios/project.yml`.
 
-## Unreleased — Extensions
+## Unreleased — The living cover, extensions
+### iPhone, iPad, Mac (app and lock screen), Android
+- **The cover breathes with the song**: its waves are wider, rounder and go further out. When the song
+  stops for a moment, the cover is pulled in, smaller than itself and cropped, then springs back out
+  with the sound.
+- **Songs change from inside the visualizer**: the new cover opens in the middle of the old one, with
+  the same living outline, until it has covered it. With Sonalex Mix it opens as the two songs blend.
+  No more cards coming in from the side.
+- **Fixed**: adding an online song to the favorites made its cover and artist disappear from the
+  player. The server now waits until Jellyfin has read them, and the apps keep what they knew.
+
+### Extensions
 iPhone, iPad and Mac only for now.
 
 - **Extensions**: anyone can add something to the app (a page, a button in the player, an entry in a

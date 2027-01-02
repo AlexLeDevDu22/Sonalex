@@ -1,6 +1,6 @@
 name: iOS and Mac app
 
-# Compiles the app for iPhone and Mac (without signing) and tests the extensions' engine.
+# Compiles the app for iPhone and Mac (without signing), tests the extensions and the living cover.
 on:
   push:
     branches: [main, extensions]
@@ -27,6 +27,17 @@ jobs:
         run: ios/scripts/ci-log.sh swiftc -o "$RUNNER_TEMP/engine" ios/Tests/extensions/main.swift ios/Sonalex/Extensions/ExtensionManifest.swift ios/Sonalex/Extensions/ExtensionWorker.swift
       - name: Test
         run: ios/scripts/ci-log.sh "$RUNNER_TEMP/engine" "$GITHUB_WORKSPACE"
+
+  cover:
+    name: Living cover
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile
+        run: ios/scripts/ci-log.sh swiftc -o "$RUNNER_TEMP/cover" ios/Tests/cover/main.swift ios/Shared/CoverPulse.swift ios/SonalexMenuBar/LockScreenShader.swift
+      - name: Test
+        run: ios/scripts/ci-log.sh "$RUNNER_TEMP/cover"
 
   iphone:
     name: iPhone

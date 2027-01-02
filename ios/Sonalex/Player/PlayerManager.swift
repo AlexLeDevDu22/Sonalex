@@ -910,12 +910,12 @@ final class PlayerManager {
 
     /// An online song was just saved to the library: use the Jellyfin item from now on
     /// (favorites, playlists…), without interrupting playback.
-    func replaceTrack(key: String, with item: Item) {
+    func replaceTrack(key: String, with saved: Item) {
         func swap(_ entries: [QueueEntry]) -> [QueueEntry] {
             entries.map {
                 guard $0.track.externalKey == key else { return $0 }
                 prepared.removeValue(forKey: $0.id)  // the online item no longer matches the saved track
-                return QueueEntry(id: $0.id, track: item, manual: $0.manual)
+                return QueueEntry(id: $0.id, track: saved.completed(from: $0.track), manual: $0.manual)
             }
         }
         queue = swap(queue)

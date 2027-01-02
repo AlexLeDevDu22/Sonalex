@@ -156,18 +156,31 @@ final class MenuBarModel {
         let url = info["artworkURL"] as? String ?? ""
         if url != artworkURL {
             artworkURL = url
-            artwork = nil
-            palette = Palette.fallback
-            if let u = URL(string: url), !url.isEmpty { load(u, key: url) }
+            // The previous cover stays until this one is there: the new one opens in it.
+            if let u = URL(string: url), !url.isEmpty { load(u, key: url) } else { forgetArtwork() }
         }
         changed()
+    }
+
+    private func forgetArtwork() {
+        artwork = nil
+        palette = Palette.fallback
     }
 
     /// The cover, plus what the lock screen needs from it (blurred backdrop, colors), made once
     /// off the main thread.
     private func load(_ url: URL, key: String) {
         URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = NSImage(data: data), let set = ArtworkSet(image) else { return }
+            guard let data, let image = NSImage(data: data), let set = ArtworkSet(image) else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.artworkURL == key else { return }
+                        self.forgetArtwork()
+                        self.changed()
+                    }
+                }
+                return
+            }
             let colors = Palette.colors(of: set.coverImage)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

@@ -622,8 +622,9 @@ object PlayerManager {
      * An online song was just saved to the library: use the Jellyfin item from now on (favorites,
      * playlists…), without interrupting playback.
      */
-    fun replaceTrack(key: String, item: Item) {
-        fun swap(entries: List<QueueEntry>) = entries.map { if (it.track.externalKey == key) it.copy(track = item) else it }
+    fun replaceTrack(key: String, saved: Item) {
+        fun swap(entries: List<QueueEntry>) =
+            entries.map { if (it.track.externalKey == key) it.copy(track = saved.completedFrom(it.track)) else it }
         val changed = queue.indices.filter { queue[it].track.externalKey == key && it != index }
         queue = swap(queue)
         originalOrder = originalOrder?.let(::swap)

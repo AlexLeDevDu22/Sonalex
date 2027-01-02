@@ -34,14 +34,15 @@ struct MiniPlayerView: View {
 
             HStack(spacing: 12) {
                 ArtworkView(item: track, points: 44, cornerRadius: floating ? 7 : 20, circle: !floating)
-                    .overlay {
-                        // Mix: the old cover slides out to the left while the new one is heard coming in.
-                        if let outgoing = player.mixOutgoing, let p = player.mixProgress {
+                    // Mix: the new cover opens in the middle of the old one (like `LivingCover`).
+                    .mask {
+                        RoundedRectangle(cornerRadius: floating ? 7 : 20, style: .continuous)
+                            .scaleEffect(player.mixOutgoing == nil ? 1 : CGFloat(player.mixProgress ?? 1))
+                            .animation(.linear(duration: 0.15), value: player.mixProgress)
+                    }
+                    .background {
+                        if let outgoing = player.mixOutgoing, player.mixProgress != nil {
                             ArtworkView(item: outgoing, points: 44, cornerRadius: floating ? 7 : 20, circle: !floating)
-                                .offset(x: -14 * p)
-                                .scaleEffect(1 - 0.3 * p)
-                                .opacity(1 - p)
-                                .animation(.linear(duration: 0.15), value: p)
                         }
                     }
                     .frame(width: floating ? 44 : 32, height: floating ? 44 : 32)
