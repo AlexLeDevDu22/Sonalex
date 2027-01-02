@@ -73,7 +73,7 @@ class CoverPulse(private val bands: Int) {
                 // Playing somewhere we can't hear: a quiet swell.
                 else -> 0.28f * exp(-j / 18f) * (0.8f + 0.2f * sin(ms / 1000.0 * 1.3 + j * 0.3).toFloat())
             }
-            levels[j] += (v - levels[j]) * (1 - exp(-(if (v > levels[j]) 22f else 5f) * dt))
+            levels[j] += (v - levels[j]) * (1 - exp(-(if (v > levels[j]) 16f else 5f) * dt))
         }
         awake += ((if (playing) 1f else 0f) - awake) * (1 - exp(-7 * dt))
         for (j in soft.indices) {

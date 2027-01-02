@@ -285,7 +285,6 @@ private fun BigArtwork(track: Item?, side: Dp) {
         Modifier
             .size(side)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .shadow(elevation, RoundedCornerShape(12.dp), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(onDragEnd = {
                     if (dragX < -60.dp.toPx()) player.next() else if (dragX > 60.dp.toPx()) player.previous()
@@ -294,6 +293,8 @@ private fun BigArtwork(track: Item?, side: Dp) {
             },
         contentAlignment = Alignment.Center,
     ) {
+        // Apart from the cover: a shadow's layer cuts what goes past its bounds.
+        Box(Modifier.fillMaxSize().padding(3.dp).shadow(elevation, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f)))
         // Its outline follows the sound, and songs change from inside it.
         LivingCover(track, player.currentEntry?.id, player.mixOutgoing, player.mixProgress, player.isPlaying, Modifier.fillMaxSize())
         AnimatedVisibility(player.isBuffering, enter = fadeIn(), exit = fadeOut()) {

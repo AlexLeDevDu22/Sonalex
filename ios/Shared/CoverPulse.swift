@@ -84,7 +84,7 @@ final class CoverPulse {
             }
         }
         awake += ((playing ? 1 : 0) - awake) * (1 - exp(-7 * dt))
-        for j in 0..<count { levels[j] += (target[j] - levels[j]) * (1 - exp(-(target[j] > levels[j] ? 22 : 5) * dt)) }
+        for j in 0..<count { levels[j] += (target[j] - levels[j]) * (1 - exp(-(target[j] > levels[j] ? 16 : 5) * dt)) }
         for j in 0..<count {
             var sum = 0.0
             var weights = 0.0
